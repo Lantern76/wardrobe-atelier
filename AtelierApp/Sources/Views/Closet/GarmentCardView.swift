@@ -149,7 +149,67 @@ public struct GarmentCardView: View {
                 isHovering = hovering
             }
         }
-        .task(id: item.primaryMediaAsset?.blake3Hash ?? "none") {
+        .contextMenu {
+            Button {
+                ContinuityCameraCoordinator.shared.presentCaptureMenu(
+                    title: "Take Photo / Scan Receipt — \(item.name)"
+                ) { payload in
+                    switch payload {
+                    case .capturedPhoto(let url):
+                        Task { @MainActor in
+                            await store.attachPhotoWithVisionCutout(to: item.id, fileURL: url)
+                        }
+                    case .scannedDocument(let url):
+                        Task { @MainActor in
+                            await store.scanAndApplyReceiptOrCareTag(to: item.id, from: url)
+                        }
+                    }
+                }
+            } label: {
+                Label("Take Photo / Scan Receipt with iPhone", systemImage: "iphone.rear.camera")
+            }
+
+            Button {
+                onRequestQuickPhoto(item.id)
+            } label: {
+                Label("Attach Photo from Mac…", systemImage: "photo.badge.plus")
+            }
+
+            Divider()
+
+            Button {
+                store.logWear(for: item.id, weather: .clear)
+            } label: {
+                Label("Log Wear (+1 · Clear)", systemImage: "sun.max")
+            }
+
+            Button {
+                store.logWear(for: item.id, weather: .rain)
+            } label: {
+                Label("Log Wear in Rain / Wet Pavement", systemImage: "cloud.rain")
+            }
+
+            Button {
+                store.openInspectionDrawer(for: item.id)
+            } label: {
+                Label("Inspect Patina & Care Rituals", systemImage: "sparkles")
+            }
+
+            Button {
+                store.activeEditorMode = .edit(item)
+            } label: {
+                Label("Edit Piece…", systemImage: "pencil")
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                store.deleteItem(id: item.id)
+            } label: {
+                Label("Delete Piece", systemImage: "trash")
+            }
+        }
+        .task(id: "\(item.primaryMediaAsset?.blake3Hash ?? "none")-\(item.primaryMediaAsset?.cutoutHash ?? "raw")") {
             if let asset = item.primaryMediaAsset {
                 decodedThumbnail = await store.loadThumbnail(for: asset, preferredWidthPx: 640)
             } else {
@@ -185,8 +245,8 @@ public struct GarmentCardView: View {
                 store.openInspectionDrawer(for: item.id)
             }
 
-            // Top Overlay Badges (Category & Favorite Heart)
-            HStack {
+            // Top Overlay Badges (Category, Cedar Rest Halo & Favorite Heart)
+            HStack(spacing: 6) {
                 Text(item.category.displayLabel)
                     .font(AtelierTypography.microBadge)
                     .foregroundStyle(palette.inkPrimary)
@@ -196,6 +256,11 @@ public struct GarmentCardView: View {
                         Capsule(style: .continuous)
                             .fill(palette.surfaceElevated.opacity(0.92))
                     )
+
+                CedarRestHaloBadge(
+                    cedarRestUntilMs: item.care.cedarRestUntilMs,
+                    compact: true
+                )
 
                 Spacer()
 
@@ -289,6 +354,13 @@ public struct GarmentCardView: View {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(primarySwatchColor)
                         .frame(width: 58, height: 58)
+                        .atelierMaterialSwatch(
+                            fabricType: item.material.fabricType,
+                            sheen: item.material.sheen,
+                            roughness: item.material.roughness,
+                            lightOffset: isHovering ? CGSize(width: 0.28, height: -0.24) : .zero
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.75), lineWidth: 1.5)
@@ -470,7 +542,13 @@ private struct FlowMetadataRow: View {
                 HStack(spacing: 5) {
                     Circle()
                         .fill(swatchColor)
-                        .frame(width: 9, height: 9)
+                        .frame(width: 10, height: 10)
+                        .atelierMaterialSwatch(
+                            fabricType: item.material.fabricType,
+                            sheen: item.material.sheen,
+                            roughness: item.material.roughness
+                        )
+                        .clipShape(Circle())
                         .overlay(Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5))
                     Text(item.material.colorName)
                         .font(AtelierTypography.microBadge)

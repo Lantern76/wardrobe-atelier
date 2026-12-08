@@ -220,6 +220,36 @@ public extension FabricType {
     }
 }
 
+public extension WeatherExposure {
+    static let allOrder: [WeatherExposure] = [
+        .clear, .rain, .snow, .humid
+    ]
+
+    var displayLabel: String {
+        switch self {
+        case .clear: return "Clear / Dry"
+        case .rain: return "Rain / Wet Pavement"
+        case .snow: return "Snow / Salt"
+        case .humid: return "Humid"
+        }
+    }
+
+    var sfSymbol: String {
+        switch self {
+        case .clear: return "sun.max"
+        case .rain: return "cloud.rain"
+        case .snow: return "snowflake"
+        case .humid: return "humidity"
+        }
+    }
+}
+
+public struct VisionCutoutIngestionResult: Sendable {
+    public let asset: MediaAsset
+    public let primaryOklch: OklchColor?
+    public let paletteOklch: [OklchColor]
+}
+
 // MARK: - Care Checklist Catalog (100% v1.0 Parity + Conditioning Intelligence)
 
 public struct CareChecklistTask: Identifiable, Equatable, Sendable {
@@ -559,6 +589,7 @@ public final class AtelierStore: ObservableObject {
     @Published public var activeEditorMode: GarmentEditorMode? = nil
     @Published public var isVaultSheetPresented: Bool = false
     @Published public var activeToast: AtelierToast? = nil
+    @Published public var pendingContinuityPayload: ContinuityCapturePayload? = nil
     @Published public var appearanceMode: AtelierAppearanceMode {
         didSet {
             UserDefaults.standard.set(appearanceMode.rawValue, forKey: Self.appearanceDefaultsKey)
@@ -1088,18 +1119,174 @@ public final class AtelierStore: ObservableObject {
         )
     }
 
+    /// Stages a security-scoped file URL to a local temporary path so asynchronous Apple Vision
+    /// tasks retain deterministic read access after the picker callback completes.
+    private func stageAccessibleFileCopy(for fileURL: URL) throws -> URL {
+        let didStartScope = fileURL.startAccessingSecurityScopedResource()
+        defer {
+            if didStartScope {
+                fileURL.stopAccessingSecurityScopedResource()
+            }
+        }
+        let stageDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("WardrobeAtelierStaging", isDirectory: true)
+        try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+        let ext = fileURL.pathExtension.isEmpty ? "img" : fileURL.pathExtension
+        let stagedURL = stageDir.appendingPathComponent("staged-\(UUID().uuidString).\(ext)")
+        try FileManager.default.copyItem(at: fileURL, to: stagedURL)
+        return stagedURL
+    }
+
+    public func ingestPhotoWithVisionCutout(
+        from fileURL: URL,
+        role: MediaRole = .primary
+    ) async throws -> VisionCutoutIngestionResult {
+        guard let engine = engine else {
+            throw NSError(domain: "AtelierStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Vault engine unavailable"])
+        }
+        let stagedURL = try stageAccessibleFileCopy(for: fileURL)
+        defer {
+            try? FileManager.default.removeItem(at: stagedURL)
+        }
+
+        let baseAsset = try engine.ingestMediaFile(
+            sourceFilePath: stagedURL.path,
+            role: role,
+            capturedAtMs: Self.currentTimestampMs()
+        )
+
+        if let cutout = try? await Tier0VisionPipeline.extractForegroundCutoutAndPalette(from: stagedURL) {
+            let finalAsset = (try? engine.attachCutoutToMedia(
+                originalBlake3Hash: baseAsset.blake3Hash,
+                cutoutFilePath: cutout.cutoutPngURL.path
+            )) ?? baseAsset
+            return VisionCutoutIngestionResult(
+                asset: finalAsset,
+                primaryOklch: cutout.primaryOklch,
+                paletteOklch: cutout.paletteOklch
+            )
+        }
+
+        return VisionCutoutIngestionResult(
+            asset: baseAsset,
+            primaryOklch: nil,
+            paletteOklch: []
+        )
+    }
+
     public func attachPhoto(to itemId: String, fileURL: URL) {
+        Task { @MainActor in
+            await attachPhotoWithVisionCutout(to: itemId, fileURL: fileURL)
+        }
+    }
+
+    public func attachPhotoWithVisionCutout(to itemId: String, fileURL: URL) async {
+        guard let engine = engine,
+              items.contains(where: { $0.id == itemId }) else { return }
+        do {
+            let result = try await ingestPhotoWithVisionCutout(from: fileURL, role: .primary)
+            guard var latestItem = items.first(where: { $0.id == itemId }) else { return }
+            latestItem.media.insert(result.asset, at: 0)
+            if let primary = result.primaryOklch {
+                latestItem.material.oklchPrimary = primary
+                if !result.paletteOklch.isEmpty {
+                    latestItem.material.oklchPalette = result.paletteOklch
+                }
+            }
+            latestItem.updatedAtMs = Self.currentTimestampMs()
+            _ = try engine.upsertItem(item: latestItem)
+            reloadAllVaultState()
+            let suffix = result.primaryOklch != nil ? " with foreground cutout & OKLCH palette" : ""
+            presentToast("Added photo\(suffix) to \"\(latestItem.name)\"")
+        } catch {
+            presentToast("Photo ingestion failed: \(error.localizedDescription)")
+        }
+    }
+
+    public func addPatinaPhoto(
+        to itemId: String,
+        fileURL: URL,
+        homographyDx: Float = 0,
+        homographyDy: Float = 0,
+        homographyRotationRad: Float = 0
+    ) {
         guard let engine = engine,
               var item = items.first(where: { $0.id == itemId }) else { return }
         do {
-            let asset = try ingestMedia(from: fileURL, role: .primary)
-            item.media.insert(asset, at: 0)
+            var asset = try ingestMedia(from: fileURL, role: .patina)
+            asset.homographyDx = homographyDx
+            asset.homographyDy = homographyDy
+            asset.homographyRotationRad = homographyRotationRad
+            item.media.append(asset)
             item.updatedAtMs = Self.currentTimestampMs()
             _ = try engine.upsertItem(item: item)
+            AtelierHaptics.careTaskCompleted()
             reloadAllVaultState()
-            presentToast("Added photo to \"\(item.name)\"")
+            presentToast("Logged Chrono-Patina snapshot for \"\(item.name)\"")
         } catch {
-            presentToast("Photo ingestion failed: \(error.localizedDescription)")
+            presentToast("Patina photo ingestion failed: \(error.localizedDescription)")
+        }
+    }
+
+    public func recognizeReceiptOrCareTagScoped(from fileURL: URL) async throws -> ExtractedReceiptMetadata {
+        let stagedURL = try stageAccessibleFileCopy(for: fileURL)
+        defer {
+            try? FileManager.default.removeItem(at: stagedURL)
+        }
+        return try await Tier0VisionPipeline.recognizeReceiptOrCareTag(from: stagedURL)
+    }
+
+    public func scanAndApplyReceiptOrCareTag(to itemId: String, from fileURL: URL) async {
+        guard let engine = engine,
+              items.contains(where: { $0.id == itemId }) else { return }
+        do {
+            let meta = try await recognizeReceiptOrCareTagScoped(from: fileURL)
+            guard var item = items.first(where: { $0.id == itemId }) else { return }
+
+            if let iso = meta.currencyIso, !iso.isEmpty {
+                item.financials.currency = CurrencyCode.fromIso(iso)
+            }
+            let cur = item.financials.currency
+            if let p = meta.price {
+                item.financials.priceMinor = cur.majorToMinor(Double(p))
+            }
+            if let rp = meta.retailPrice {
+                item.financials.retailPriceMinor = cur.majorToMinor(Double(rp))
+            }
+            if let sc = meta.shippingCost {
+                item.financials.shippingMinor = cur.majorToMinor(Double(sc))
+            }
+            if let duty = meta.dutyUsd {
+                item.financials.dutyUsdMinor = CurrencyCode.usd.majorToMinor(Double(duty))
+            }
+            item.financials.computedLandedMinor = item.effectiveLandedMinor
+
+            if let ref = meta.orderRef, !ref.isEmpty {
+                item.shipment.orderRef = ref
+            }
+            if let car = meta.carrier, !car.isEmpty {
+                item.shipment.carrier = car
+            }
+            if let trk = meta.tracking, !trk.isEmpty {
+                item.shipment.tracking = trk
+            }
+            if let fiber = meta.fiberComposition, !fiber.isEmpty {
+                item.material.fiberComposition = fiber
+            }
+
+            let ext = fileURL.pathExtension.lowercased()
+            if ext != "pdf", let receiptAsset = try? ingestMedia(from: fileURL, role: .receipt) {
+                item.media.append(receiptAsset)
+            }
+
+            item.updatedAtMs = Self.currentTimestampMs()
+            _ = try engine.upsertItem(item: item)
+            AtelierHaptics.careTaskCompleted()
+            reloadAllVaultState()
+            openInspectionDrawer(for: itemId)
+            presentToast("Extracted receipt & care-tag metadata for \"\(item.name)\"")
+        } catch {
+            presentToast("Receipt OCR failed: \(error.localizedDescription)")
         }
     }
 
@@ -1491,6 +1678,30 @@ public final class AtelierStore: ObservableObject {
             activeSection = .sizingAndOutfits
         } else if host == "closet" {
             activeSection = .closet
+        }
+    }
+
+    public func triggerGlobalContinuityCamera() {
+        ContinuityCameraCoordinator.shared.triggerQuickContinuityCapture { [weak self] payload in
+            self?.handleGlobalContinuityPayload(payload)
+        }
+    }
+
+    public func handleGlobalContinuityPayload(_ payload: ContinuityCapturePayload) {
+        if let targetId = inspectedItemId {
+            switch payload {
+            case .capturedPhoto(let url):
+                Task { @MainActor in
+                    await attachPhotoWithVisionCutout(to: targetId, fileURL: url)
+                }
+            case .scannedDocument(let url):
+                Task { @MainActor in
+                    await scanAndApplyReceiptOrCareTag(to: targetId, from: url)
+                }
+            }
+        } else {
+            pendingContinuityPayload = payload
+            activeEditorMode = .create(presetStatus: nil)
         }
     }
 

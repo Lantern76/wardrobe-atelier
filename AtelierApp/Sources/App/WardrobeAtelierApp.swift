@@ -32,9 +32,14 @@ public struct WardrobeAtelierApp: App {
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
 
+                Button("Capture Photo or Scan Receipt from iPhone…") {
+                    store.triggerGlobalContinuityCamera()
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+
                 Divider()
 
-                Button("Vault, Backup & Import…") {
+                Button("Vault, Backup & Intelligence…") {
                     store.isVaultSheetPresented = true
                 }
                 .keyboardShortcut("i", modifiers: [.command])
@@ -87,6 +92,11 @@ public struct WardrobeAtelierApp: App {
                 }
                 .keyboardShortcut(.escape, modifiers: [])
             }
+        }
+
+        Settings {
+            AtelierMacSettingsSceneView(store: store)
+                .preferredColorScheme(store.appearanceMode.preferredColorScheme)
         }
     }
 }

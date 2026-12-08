@@ -37,15 +37,23 @@ public struct GarmentInspectionDrawer: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         heroMediaSection
+
+                        if item.care.cedarRestUntilMs != nil {
+                            CedarRestHaloBadge(
+                                cedarRestUntilMs: item.care.cedarRestUntilMs,
+                                compact: false
+                            )
+                        }
+
                         telemetryGrid
                         oklchAndTextileSection
+                        ChronoPatinaSectionView(item: item, store: store)
+                        TactileCareRitualView(item: item, store: store)
                         financialBreakdownSection
 
                         if hasProvenanceOrNotes {
                             provenanceAndNotesSection
                         }
-
-                        careChecklistSection
                     }
                     .padding(20)
                 }
@@ -61,7 +69,7 @@ public struct GarmentInspectionDrawer: View {
                 .frame(width: 1)
         }
         .shadow(color: Color.black.opacity(palette.isDark ? 0.45 : 0.16), radius: 22, x: -6, y: 0)
-        .task(id: "\(item.id)-\(item.primaryMediaAsset?.blake3Hash ?? "none")") {
+        .task(id: "\(item.id)-\(item.primaryMediaAsset?.blake3Hash ?? "none")-\(item.primaryMediaAsset?.cutoutHash ?? "raw")") {
             if let asset = item.primaryMediaAsset {
                 highResImage = await store.loadThumbnail(for: asset, preferredWidthPx: 1600)
             } else {
@@ -142,6 +150,12 @@ public struct GarmentInspectionDrawer: View {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .fill(primarySwatchColor)
                                 .frame(width: 54, height: 54)
+                                .atelierMaterialSwatch(
+                                    fabricType: item.material.fabricType,
+                                    sheen: item.material.sheen,
+                                    roughness: item.material.roughness
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                                         .strokeBorder(Color.white.opacity(0.75), lineWidth: 1.5)
@@ -176,29 +190,68 @@ public struct GarmentInspectionDrawer: View {
                     .strokeBorder(palette.borderHairline, lineWidth: 1)
             )
 
-            Button {
-                isPhotoImporterPresented = true
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "camera.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(palette.accentLeather)
-                    Text(highResImage == nil ? "Attach Photo" : "Replace Photo")
-                        .font(AtelierTypography.microBadge)
-                        .foregroundStyle(palette.inkPrimary)
+            HStack(spacing: 6) {
+                Button {
+                    ContinuityCameraCoordinator.shared.presentCaptureMenu(
+                        title: "Continuity Camera — \(item.name)"
+                    ) { payload in
+                        switch payload {
+                        case .capturedPhoto(let url):
+                            Task { @MainActor in
+                                await store.attachPhotoWithVisionCutout(to: item.id, fileURL: url)
+                            }
+                        case .scannedDocument(let url):
+                            Task { @MainActor in
+                                await store.scanAndApplyReceiptOrCareTag(to: item.id, from: url)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "iphone.rear.camera")
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.accentNavy)
+                        Text("Continuity Camera")
+                            .font(AtelierTypography.microBadge)
+                            .foregroundStyle(palette.inkPrimary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(palette.surfaceElevated.opacity(0.94))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(palette.borderStrong, lineWidth: 1)
+                    )
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(palette.surfaceElevated.opacity(0.94))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(palette.borderStrong, lineWidth: 1)
-                )
+                .buttonStyle(.plain)
+
+                Button {
+                    isPhotoImporterPresented = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.accentLeather)
+                        Text(highResImage == nil ? "Attach Photo" : "Replace")
+                            .font(AtelierTypography.microBadge)
+                            .foregroundStyle(palette.inkPrimary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(palette.surfaceElevated.opacity(0.94))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(palette.borderStrong, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             .padding(10)
         }
     }
@@ -259,11 +312,22 @@ public struct GarmentInspectionDrawer: View {
             }
 
             HStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(primarySwatchColor)
+                    .frame(width: 34, height: 34)
+                    .atelierMaterialSwatch(
+                        fabricType: item.material.fabricType,
+                        sheen: item.material.sheen,
+                        roughness: item.material.roughness
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.borderStrong, lineWidth: 1))
+
                 HStack(spacing: -4) {
                     ForEach(Array(stops.enumerated()), id: \.offset) { _, stop in
                         Circle()
                             .fill(OklchColorEngine.color(from: stop))
-                            .frame(width: 24, height: 24)
+                            .frame(width: 22, height: 22)
                             .overlay(Circle().strokeBorder(palette.surfaceElevated, lineWidth: 2))
                     }
                 }
@@ -272,9 +336,15 @@ public struct GarmentInspectionDrawer: View {
                     Text("\(item.material.colorName) · \(item.material.fabricType.displayLabel)")
                         .font(AtelierTypography.bodySemibold)
                         .foregroundStyle(palette.inkPrimary)
-                    Text(String(format: "Sheen %.0f%% · Roughness %.0f%% · Season: %@", item.material.sheen * 100, item.material.roughness * 100, item.season.displayLabel))
+                    Text(String(format: "Sheen %.0f%% · Roughness %.0f%% · %@", item.material.sheen * 100, item.material.roughness * 100, item.season.displayLabel))
                         .font(AtelierTypography.caption)
                         .foregroundStyle(palette.inkSecondary)
+                    if let fiber = item.material.fiberComposition, !fiber.isEmpty {
+                        Text("Composition: \(fiber)")
+                            .font(AtelierTypography.microBadge)
+                            .foregroundStyle(palette.accentNavy)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer()
             }
@@ -414,85 +484,17 @@ public struct GarmentInspectionDrawer: View {
         }
     }
 
-    // MARK: - Interactive Garment & Footwear Care Checklist
-
-    private var careChecklistSection: some View {
-        let tasks = CareChecklistCatalog.tasks(for: item.category)
-        let completedSet = Set(item.care.completedTaskIds)
-        let doneCount = tasks.filter { completedSet.contains($0.id) }.count
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("GARMENT & FOOTWEAR CARE CHECKLIST")
-                    .font(AtelierTypography.sectionEyebrow)
-                    .tracking(0.6)
-                    .foregroundStyle(palette.inkSecondary)
-                Spacer()
-                Text("\(doneCount) / \(tasks.count) done")
-                    .font(AtelierTypography.monoSmall)
-                    .foregroundStyle(palette.inkSecondary)
-            }
-
-            if item.care.needsConditioningAlert, let alertMsg = item.care.conditioningAlertMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: "drop.fill")
-                        .foregroundStyle(palette.accentLeather)
-                    Text(alertMsg)
-                        .font(AtelierTypography.captionMedium)
-                        .foregroundStyle(palette.inkPrimary)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 9).fill(palette.accentLeather.opacity(0.12)))
-            }
-
-            VStack(spacing: 7) {
-                ForEach(tasks) { task in
-                    let isChecked = completedSet.contains(task.id)
-                    Button {
-                        store.toggleCareTask(for: item.id, task: task)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(isChecked ? palette.statusEmerald : palette.inkTertiary)
-
-                            Text(task.label)
-                                .font(AtelierTypography.bodyMedium)
-                                .strikethrough(isChecked, color: palette.inkTertiary)
-                                .foregroundStyle(isChecked ? palette.inkTertiary : palette.inkPrimary)
-                                .multilineTextAlignment(.leading)
-
-                            Spacer()
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isChecked ? palette.statusEmerald.opacity(0.08) : palette.surfaceInset)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(isChecked ? palette.statusEmerald.opacity(0.28) : palette.borderHairline, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
     // MARK: - Sticky Bottom Action Bar
 
     private var drawerFooterBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button {
-                store.logWear(for: item.id)
+                store.logWear(for: item.id, weather: .clear)
             } label: {
                 Label("Log Wear", systemImage: "plus")
                     .font(AtelierTypography.bodySemibold)
                     .foregroundStyle(palette.canvas)
-                    .padding(.horizontal, 13)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -500,6 +502,26 @@ public struct GarmentInspectionDrawer: View {
                     )
             }
             .buttonStyle(.plain)
+
+            Menu {
+                ForEach(WeatherExposure.allOrder, id: \.self) { weather in
+                    Button {
+                        store.logWear(for: item.id, weather: weather)
+                    } label: {
+                        Label("Log Wear (\(weather.displayLabel))", systemImage: weather.sfSymbol)
+                    }
+                }
+            } label: {
+                Image(systemName: "cloud.rain")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(width: 30, height: 32)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.borderStrong, lineWidth: 1))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Log wear with weather exposure (triggers wet-leather conditioning telemetry)")
 
             if item.wearCount > 0 {
                 Button {

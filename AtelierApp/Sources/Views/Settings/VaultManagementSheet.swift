@@ -2,57 +2,94 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+public enum VaultSettingsTab: String, CaseIterable, Identifiable {
+    case vaultAndBackups = "vault"
+    case intelligence = "intelligence"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .vaultAndBackups: return "Vault & Backups"
+        case .intelligence: return "On-Device Intelligence"
+        }
+    }
+
+    public var sfSymbol: String {
+        switch self {
+        case .vaultAndBackups: return "externaldrive.badge.checkmark"
+        case .intelligence: return "cpu"
+        }
+    }
+}
+
 public struct VaultManagementSheet: View {
     @ObservedObject public var store: AtelierStore
+    public let isEmbeddedInSettingsScene: Bool
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.atelierPalette) private var palette
 
+    @State private var selectedTab: VaultSettingsTab = .vaultAndBackups
     @State private var rawImportText: String = ""
     @State private var isImportFilePickerPresented: Bool = false
 
-    public init(store: AtelierStore) {
+    public init(store: AtelierStore, isEmbeddedInSettingsScene: Bool = false) {
         self.store = store
+        self.isEmbeddedInSettingsScene = isEmbeddedInSettingsScene
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            sheetHeader
-
-            Divider().overlay(palette.borderHairline)
+            if !isEmbeddedInSettingsScene {
+                sheetHeader
+                Divider().overlay { palette.borderHairline }
+            }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    appearanceThemeSection
-                    localVaultAndSnapshotsSection
-                    exportBackupsSection
-                    importAndPasteSection
-                    demoAndDangerZoneSection
+                    if !isEmbeddedInSettingsScene && selectedTab == .intelligence {
+                        IntelligenceSettingsView()
+                    } else {
+                        appearanceThemeSection
+                        localVaultAndSnapshotsSection
+                        exportBackupsSection
+                        importAndPasteSection
+                        demoAndDangerZoneSection
+                    }
                 }
                 .padding(22)
             }
 
-            Divider().overlay(palette.borderHairline)
+            if !isEmbeddedInSettingsScene {
+                Divider().overlay { palette.borderHairline }
 
-            HStack {
-                Text("100% Offline Local Vault · Zero Telemetry · Content-Addressed BLAKE3")
-                    .font(AtelierTypography.microBadge)
-                    .foregroundStyle(palette.inkTertiary)
-                Spacer()
-                Button("Done") {
-                    dismiss()
+                HStack {
+                    Text("100% Offline Local Vault · Zero Telemetry · Content-Addressed BLAKE3")
+                        .font(AtelierTypography.microBadge)
+                        .foregroundStyle(palette.inkTertiary)
+                    Spacer()
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .buttonStyle(.plain)
+                    .font(AtelierTypography.bodySemibold)
+                    .foregroundStyle(palette.canvas)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(palette.inkPrimary))
+                    .keyboardShortcut(.defaultAction)
                 }
-                .buttonStyle(.plain)
-                .font(AtelierTypography.bodySemibold)
-                .foregroundStyle(palette.canvas)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 8).fill(palette.inkPrimary))
-                .keyboardShortcut(.defaultAction)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 13)
             }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 13)
         }
-        .frame(width: 620, height: 670)
+        .frame(
+            minWidth: isEmbeddedInSettingsScene ? 580 : 650,
+            idealWidth: 650,
+            minHeight: isEmbeddedInSettingsScene ? 520 : 690,
+            idealHeight: 690
+        )
         .background(palette.surfaceElevated)
         .fileImporter(
             isPresented: $isImportFilePickerPresented,
@@ -63,36 +100,69 @@ public struct VaultManagementSheet: View {
                 let didScope = url.startAccessingSecurityScopedResource()
                 defer { if didScope { url.stopAccessingSecurityScopedResource() } }
                 if let content = try? String(contentsOf: url, encoding: .utf8),
-                   store.importRawPayload(content) {
+                   store.importRawPayload(content),
+                   !isEmbeddedInSettingsScene {
                     dismiss()
                 }
             }
         }
     }
 
-    // MARK: - Header
+    // MARK: - Header with Segmented Vault / Intelligence Switcher
 
     private var sheetHeader: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Local Vault, Backups & Appearance")
-                    .font(AtelierTypography.editorialTitle)
-                    .foregroundStyle(palette.inkPrimary)
-                Text("Manage APFS vault snapshots, v1/v2 JSON backups, CSV spreadsheets, and calibrated Display-P3 themes.")
-                    .font(AtelierTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Local Vault, Backups & On-Device Intelligence")
+                        .font(AtelierTypography.editorialTitle)
+                        .foregroundStyle(palette.inkPrimary)
+                    Text("Manage APFS snapshots, portable backups, Display-P3 themes, and opt-in CoreML model packs.")
+                        .font(AtelierTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(palette.inkSecondary)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(palette.surfaceInset))
+                }
+                .buttonStyle(.plain)
             }
-            Spacer()
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(palette.inkSecondary)
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(palette.surfaceInset))
+
+            HStack(spacing: 6) {
+                ForEach(VaultSettingsTab.allCases) { tab in
+                    let active = selectedTab == tab
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            selectedTab = tab
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: tab.sfSymbol)
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(tab.title)
+                                .font(AtelierTypography.captionMedium)
+                        }
+                        .foregroundStyle(active ? palette.canvas : palette.inkSecondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6.5)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(active ? palette.inkPrimary : Color.clear)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            .buttonStyle(.plain)
+            .padding(3)
+            .background(RoundedRectangle(cornerRadius: 10).fill(palette.surfaceInset))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderHairline, lineWidth: 1))
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 16)
@@ -299,7 +369,9 @@ public struct VaultManagementSheet: View {
                 Button {
                     if store.importRawPayload(rawImportText) {
                         rawImportText = ""
-                        dismiss()
+                        if !isEmbeddedInSettingsScene {
+                            dismiss()
+                        }
                     }
                 } label: {
                     Text("Run Paste Import")
@@ -321,7 +393,9 @@ public struct VaultManagementSheet: View {
         HStack {
             Button {
                 store.loadSampleDemoCloset()
-                dismiss()
+                if !isEmbeddedInSettingsScene {
+                    dismiss()
+                }
             } label: {
                 Label("Load Sample Demo Closet", systemImage: "sparkles")
                     .font(AtelierTypography.captionMedium)
@@ -337,7 +411,9 @@ public struct VaultManagementSheet: View {
 
             Button {
                 store.clearEntireWardrobe()
-                dismiss()
+                if !isEmbeddedInSettingsScene {
+                    dismiss()
+                }
             } label: {
                 Label("Clear Entire Wardrobe", systemImage: "trash")
                     .font(AtelierTypography.captionMedium)

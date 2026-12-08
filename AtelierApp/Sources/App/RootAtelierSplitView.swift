@@ -23,6 +23,13 @@ public struct RootAtelierSplitView: View {
         ZStack(alignment: .bottom) {
             AmbientGarmentBackdropView(harmonizedOklch: store.inspectedItem?.material.oklchPrimary)
 
+            ContinuityCameraHostView { payload in
+                store.handleGlobalContinuityPayload(payload)
+            }
+            .frame(width: 1, height: 1)
+            .opacity(0.01)
+            .allowsHitTesting(false)
+
             HStack(spacing: 0) {
                 sidebarRail(palette: palette)
                     .frame(width: 244)
@@ -335,9 +342,9 @@ public struct RootAtelierSplitView: View {
 
                 HStack(spacing: 8) {
                     Button {
-                        store.isVaultSheetPresented = true
+                        store.triggerGlobalContinuityCamera()
                     } label: {
-                        Label("Backup / Import", systemImage: "arrow.up.arrow.down")
+                        Label("iPhone Capture", systemImage: "iphone.rear.camera")
                             .font(AtelierTypography.captionMedium)
                             .foregroundStyle(palette.inkPrimary)
                             .padding(.horizontal, 11)
@@ -352,6 +359,27 @@ public struct RootAtelierSplitView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .help("Capture Photo or Scan Receipt with iPhone Continuity Camera (⌘⇧C)")
+
+                    Button {
+                        store.isVaultSheetPresented = true
+                    } label: {
+                        Label("Vault & AI", systemImage: "cpu")
+                            .font(AtelierTypography.captionMedium)
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(palette.surfaceElevated)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(palette.borderStrong, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Local Vault, Backups & On-Device Intelligence (⌘I)")
 
                     Button {
                         store.activeEditorMode = .create(presetStatus: store.activeSection == .shipments ? .inTransit : nil)

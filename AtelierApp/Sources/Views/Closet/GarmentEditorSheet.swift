@@ -39,11 +39,17 @@ public struct GarmentEditorSheet: View {
     @State private var trackingUrl: String = ""
     @State private var notes: String = ""
 
-    // BLAKE3 Content-Addressed Media (Zero Base64!)
+    // BLAKE3 Content-Addressed Media & Tier-0 Vision Telemetry (Zero Base64!)
     @State private var attachedMedia: [MediaAsset] = []
     @State private var previewImage: NSImage? = nil
+    @State private var extractedPrimaryOklch: OklchColor? = nil
+    @State private var extractedPaletteOklch: [OklchColor] = []
+    @State private var fiberCompositionText: String = ""
     @State private var isFileImporterPresented: Bool = false
+    @State private var isReceiptImporterPresented: Bool = false
     @State private var isDropTargeted: Bool = false
+    @State private var isRunningVisionTask: Bool = false
+    @State private var visionStatusBanner: String? = nil
     @State private var mediaErrorText: String? = nil
 
     public init(store: AtelierStore, mode: GarmentEditorMode) {
@@ -67,12 +73,21 @@ public struct GarmentEditorSheet: View {
     }
 
     private var liveInferredMaterial: MaterialProfile {
-        inferMaterialFromDescription(
+        var mat = inferMaterialFromDescription(
             colorName: colorName.isEmpty ? category.displayLabel : colorName,
             hex: effectiveSwatchHex,
-            description: "\(name) \(notes)",
+            description: "\(name) \(fiberCompositionText) \(notes)",
             category: category
         )
+        if let extractedPrimary = extractedPrimaryOklch {
+            mat.oklchPrimary = extractedPrimary
+            mat.oklchPalette = extractedPaletteOklch.isEmpty ? [extractedPrimary] : extractedPaletteOklch
+        }
+        let trimmedFiber = fiberCompositionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedFiber.isEmpty {
+            mat.fiberComposition = trimmedFiber
+        }
+        return mat
     }
 
     public var body: some View {
@@ -111,6 +126,15 @@ public struct GarmentEditorSheet: View {
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
                 ingestLocalPhotoURL(url)
+            }
+        }
+        .fileImporter(
+            isPresented: $isReceiptImporterPresented,
+            allowedContentTypes: [.image, .pdf],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                runReceiptOrCareTagOCR(url)
             }
         }
     }
@@ -161,8 +185,14 @@ public struct GarmentEditorSheet: View {
                         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 } else {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(swatchColor.opacity(0.88))
+                        .fill(swatchColor.opacity(0.92))
                         .frame(width: 112, height: 92)
+                        .atelierMaterialSwatch(
+                            fabricType: mat.fabricType,
+                            sheen: mat.sheen,
+                            roughness: mat.roughness
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                         .overlay {
                             VStack(spacing: 4) {
                                 Image(systemName: category.sfSymbol)
@@ -182,23 +212,65 @@ public struct GarmentEditorSheet: View {
             )
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Garment Photograph (Drag & Drop or Browse)")
-                    .font(AtelierTypography.bodySemibold)
-                    .foregroundStyle(palette.inkPrimary)
-
-                Text(attachedMedia.first.map { "BLAKE3: \($0.blake3Hash.prefix(16))…" } ?? "Drop JPEG, PNG, HEIC, or WebP to generate multi-tier mipmaps.")
-                    .font(AtelierTypography.monoSmall)
-                    .foregroundStyle(palette.inkSecondary)
-
                 HStack(spacing: 8) {
+                    Text("Garment Photo, Continuity Camera & Receipt OCR")
+                        .font(AtelierTypography.bodySemibold)
+                        .foregroundStyle(palette.inkPrimary)
+
+                    if isRunningVisionTask {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+
+                Text(
+                    visionStatusBanner
+                    ?? attachedMedia.first.map { "BLAKE3: \($0.blake3Hash.prefix(16))…\($0.cutoutHash != nil ? " · Cutout Isolated" : "")" }
+                    ?? "Drop garment photo (auto foreground cutout & OKLCH) or receipt PDF (auto-fill)."
+                )
+                .font(AtelierTypography.monoSmall)
+                .foregroundStyle(visionStatusBanner != nil ? palette.accentNavy : palette.inkSecondary)
+                .lineLimit(1)
+
+                HStack(spacing: 7) {
                     Button {
                         isFileImporterPresented = true
                     } label: {
-                        Label("Choose Image…", systemImage: "photo.badge.plus")
+                        Label("Choose Photo…", systemImage: "photo.badge.plus")
                             .font(AtelierTypography.captionMedium)
                             .foregroundStyle(palette.inkPrimary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5.5)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(palette.surfaceElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.borderStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        ContinuityCameraCoordinator.shared.presentCaptureMenu(
+                            title: "iPhone Continuity Camera — Photo or Receipt"
+                        ) { payload in
+                            handleContinuityPayload(payload)
+                        }
+                    } label: {
+                        Label("Continuity Camera", systemImage: "iphone.rear.camera")
+                            .font(AtelierTypography.captionMedium)
+                            .foregroundStyle(palette.accentNavy)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5.5)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(palette.surfaceElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.borderStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        isReceiptImporterPresented = true
+                    } label: {
+                        Label("Auto-Fill Receipt / Tag…", systemImage: "doc.text.viewfinder")
+                            .font(AtelierTypography.captionMedium)
+                            .foregroundStyle(palette.accentLeather)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5.5)
                             .background(RoundedRectangle(cornerRadius: 7).fill(palette.surfaceElevated))
                             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.borderStrong, lineWidth: 1))
                     }
@@ -208,12 +280,16 @@ public struct GarmentEditorSheet: View {
                         Button {
                             attachedMedia.removeAll()
                             previewImage = nil
+                            extractedPrimaryOklch = nil
+                            extractedPaletteOklch = []
+                            visionStatusBanner = nil
                         } label: {
-                            Text("Remove Photo")
-                                .font(AtelierTypography.captionMedium)
+                            Image(systemName: "trash")
+                                .font(.system(size: 11))
                                 .foregroundStyle(palette.dangerCrimson)
                         }
                         .buttonStyle(.plain)
+                        .help("Remove attached photo")
                     }
                 }
 
@@ -253,7 +329,11 @@ public struct GarmentEditorSheet: View {
                 }
                 if let fileURL = resolvedURL {
                     Task { @MainActor in
-                        ingestLocalPhotoURL(fileURL)
+                        if fileURL.pathExtension.lowercased() == "pdf" {
+                            runReceiptOrCareTagOCR(fileURL)
+                        } else {
+                            ingestLocalPhotoURL(fileURL)
+                        }
                     }
                 }
             }
@@ -319,8 +399,9 @@ public struct GarmentEditorSheet: View {
             HStack(spacing: 12) {
                 labeledTextField("Size / Last", placeholder: "e.g. 15.5/34, 34R, UK 8.5 E", text: $sizeLabel)
                 labeledTextField("Color & Textile", placeholder: "e.g. Chestnut Pebble Grain", text: $colorName)
-                labeledTextField("Swatch Hex (Optional)", placeholder: effectiveSwatchHex, text: $customHex)
-                    .frame(width: 145)
+                labeledTextField("Fiber / Leather Tag", placeholder: "e.g. 100% Cashmere", text: $fiberCompositionText)
+                labeledTextField("Swatch Hex", placeholder: effectiveSwatchHex, text: $customHex)
+                    .frame(width: 112)
             }
         }
     }
@@ -477,6 +558,9 @@ public struct GarmentEditorSheet: View {
             sizeLabel = record.sizeLabel
             colorName = record.material.colorName
             customHex = record.material.oklchPrimary.fallbackHex
+            extractedPrimaryOklch = record.material.oklchPrimary
+            extractedPaletteOklch = record.material.oklchPalette
+            fiberCompositionText = record.material.fiberComposition ?? ""
             status = record.status
             season = record.season
             favorite = record.favorite
@@ -510,18 +594,110 @@ public struct GarmentEditorSheet: View {
                 }
             }
         }
+
+        if let pendingPayload = store.pendingContinuityPayload {
+            store.pendingContinuityPayload = nil
+            handleContinuityPayload(pendingPayload)
+        }
+    }
+
+    private func handleContinuityPayload(_ payload: ContinuityCapturePayload) {
+        switch payload {
+        case .capturedPhoto(let url):
+            ingestLocalPhotoURL(url)
+        case .scannedDocument(let url):
+            runReceiptOrCareTagOCR(url)
+        }
     }
 
     private func ingestLocalPhotoURL(_ url: URL) {
         mediaErrorText = nil
-        do {
-            let asset = try store.ingestMedia(from: url, role: .primary)
-            attachedMedia.insert(asset, at: 0)
-            Task {
-                previewImage = await store.loadThumbnail(for: asset, preferredWidthPx: 400)
+        isRunningVisionTask = true
+        visionStatusBanner = "Isolating foreground cutout & extracting OKLCH palette…"
+        Task { @MainActor in
+            defer { isRunningVisionTask = false }
+            do {
+                let result = try await store.ingestPhotoWithVisionCutout(from: url, role: .primary)
+                attachedMedia.insert(result.asset, at: 0)
+                if let primary = result.primaryOklch {
+                    extractedPrimaryOklch = primary
+                    extractedPaletteOklch = result.paletteOklch
+                    customHex = primary.fallbackHex
+                    visionStatusBanner = "Foreground cutout isolated · OKLCH \(primary.fallbackHex)"
+                } else {
+                    visionStatusBanner = "Ingested BLAKE3 mipmaps"
+                }
+                previewImage = await store.loadThumbnail(for: result.asset, preferredWidthPx: 400)
+            } catch {
+                visionStatusBanner = nil
+                mediaErrorText = error.localizedDescription
             }
-        } catch {
-            mediaErrorText = error.localizedDescription
+        }
+    }
+
+    private func runReceiptOrCareTagOCR(_ url: URL) {
+        mediaErrorText = nil
+        isRunningVisionTask = true
+        visionStatusBanner = "Recognizing receipt, customs & care-tag text on-device…"
+        Task { @MainActor in
+            defer { isRunningVisionTask = false }
+            do {
+                let meta = try await store.recognizeReceiptOrCareTagScoped(from: url)
+                var filledFields: [String] = []
+
+                if let iso = meta.currencyIso, !iso.isEmpty {
+                    currency = CurrencyCode.fromIso(iso)
+                    filledFields.append(currency.isoCode)
+                }
+                if let p = meta.price {
+                    priceText = String(format: "%.2f", Double(p))
+                    filledFields.append("price")
+                }
+                if let rp = meta.retailPrice {
+                    retailPriceText = String(format: "%.2f", Double(rp))
+                    filledFields.append("MSRP")
+                }
+                if let sc = meta.shippingCost {
+                    shippingCostText = String(format: "%.2f", Double(sc))
+                    filledFields.append("shipping")
+                }
+                if let duty = meta.dutyUsd {
+                    dutyUsdText = String(format: "%.2f", Double(duty))
+                    filledFields.append("duty")
+                }
+                if let ref = meta.orderRef, !ref.isEmpty {
+                    orderRef = ref
+                    isOrderDisclosureExpanded = true
+                    filledFields.append("order #")
+                }
+                if let car = meta.carrier, !car.isEmpty {
+                    carrier = car
+                    isOrderDisclosureExpanded = true
+                    filledFields.append("carrier")
+                }
+                if let trk = meta.tracking, !trk.isEmpty {
+                    tracking = trk
+                    isOrderDisclosureExpanded = true
+                    filledFields.append("tracking")
+                }
+                if let fiber = meta.fiberComposition, !fiber.isEmpty {
+                    fiberCompositionText = fiber
+                    filledFields.append("fiber tag")
+                }
+
+                if url.pathExtension.lowercased() != "pdf",
+                   let receiptAsset = try? store.ingestMedia(from: url, role: .receipt) {
+                    attachedMedia.append(receiptAsset)
+                }
+
+                AtelierHaptics.careTaskCompleted()
+                visionStatusBanner = filledFields.isEmpty
+                    ? "OCR complete (no structured price/tag tokens detected)"
+                    : "Auto-filled: \(filledFields.joined(separator: ", "))"
+            } catch {
+                visionStatusBanner = nil
+                mediaErrorText = error.localizedDescription
+            }
         }
     }
 
@@ -557,12 +733,20 @@ public struct GarmentEditorSheet: View {
             landedMinor = sum
         }
 
-        let material = inferMaterialFromDescription(
+        var material = inferMaterialFromDescription(
             colorName: finalColor.isEmpty ? category.displayLabel : finalColor,
             hex: effectiveSwatchHex,
-            description: "\(trimmedName) \(notes)",
+            description: "\(trimmedName) \(fiberCompositionText) \(notes)",
             category: category
         )
+        if let extractedPrimary = extractedPrimaryOklch {
+            material.oklchPrimary = extractedPrimary
+            if !extractedPaletteOklch.isEmpty {
+                material.oklchPalette = extractedPaletteOklch
+            }
+        }
+        let trimmedFiber = fiberCompositionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        material.fiberComposition = trimmedFiber.isEmpty ? existingRecord?.material.fiberComposition : trimmedFiber
 
         let trimUrl = trackingUrl.trimmingCharacters(in: .whitespacesAndNewlines)
 
