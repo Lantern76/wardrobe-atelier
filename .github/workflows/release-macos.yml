@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - main
       - v2-native
     tags:
       - 'v2*'
@@ -20,30 +21,124 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build-test-package-macos:
-    name: Build, Test & Verify Native macOS Universal App (.dmg)
+  test-atelier-core:
+    name: Rust Core Tests (LanceDB, APFS, QUIC E2EE, Typst PDF/A)
     runs-on: macos-15-intel
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Rust stable toolchain (Apple Silicon + Intel targets)
+      - name: Set up Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
-      - name: Cache Cargo workspace artifacts
+      - name: Cache Cargo test artifacts
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "atelier-core -> atelier-core/target"
+          shared-key: "macos-test-core"
           cache-all-crates: true
           cache-targets: true
+          save-if: "true"
 
-      - name: Run atelier-core Rust unit & integration tests (--release shared target cache)
+      - name: Run 30 atelier-core Rust unit & integration tests
+        run: cargo test --manifest-path atelier-core/Cargo.toml
+
+  build-core-slice:
+    name: Build Rust Core (${{ matrix.target }})
+    runs-on: macos-15-intel
+    strategy:
+      fail-fast: true
+      matrix:
+        target:
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust stable toolchain (${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo release slice (${{ matrix.target }})
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "atelier-core -> atelier-core/target"
+          key: "release-${{ matrix.target }}"
+          cache-all-crates: true
+          cache-targets: true
+          save-if: "true"
+
+      - name: Compile atelier-core staticlib & cdylib (${{ matrix.target }})
         run: |
-          HOST_TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
-          cargo test --manifest-path atelier-core/Cargo.toml --release --target "$HOST_TRIPLE"
+          cargo build \
+            --manifest-path atelier-core/Cargo.toml \
+            -p atelier-core \
+            --release \
+            --target "${{ matrix.target }}"
+
+          mkdir -p "slice-out/${{ matrix.target }}"
+          cp "atelier-core/target/${{ matrix.target }}/release/libatelier_core.a" \
+             "slice-out/${{ matrix.target }}/libatelier_core.a"
+
+      - name: Generate UniFFI Swift bindings
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: |
+          mkdir -p slice-out/uniffi
+          (
+            cd atelier-core
+            cargo run --release -p uniffi-bindgen -- \
+              generate \
+              --library "target/x86_64-apple-darwin/release/libatelier_core.dylib" \
+              --language swift \
+              --no-format \
+              --out-dir "../slice-out/uniffi"
+          )
+          ls -lh slice-out/uniffi/
+
+      - name: Upload compiled slice artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-slice-${{ matrix.target }}
+          path: slice-out/
+          retention-days: 3
+
+  package-and-verify-macos:
+    name: Assemble XCFramework, Build Universal2 .app, XCTest & Package .dmg
+    needs:
+      - test-atelier-core
+      - build-core-slice
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download compiled arm64 & x86_64 Rust slices
+        uses: actions/download-artifact@v4
+        with:
+          pattern: core-slice-*
+          path: core-slices
+          merge-multiple: true
+
+      - name: Assemble Universal2 AtelierCore.xcframework
+        run: |
+          mkdir -p AtelierApp/Generated xc-staging/headers xc-staging/lib
+          cp core-slices/uniffi/AtelierCore.swift AtelierApp/Generated/AtelierCore.swift
+          cp core-slices/uniffi/atelier_coreFFI.h xc-staging/headers/atelier_coreFFI.h
+          cp core-slices/uniffi/atelier_coreFFI.modulemap xc-staging/headers/module.modulemap
+
+          lipo -create \
+            core-slices/aarch64-apple-darwin/libatelier_core.a \
+            core-slices/x86_64-apple-darwin/libatelier_core.a \
+            -output xc-staging/lib/libatelier_core.a
+          lipo -info xc-staging/lib/libatelier_core.a
+
+          rm -rf AtelierApp/AtelierCore.xcframework
+          xcodebuild -create-xcframework \
+            -library xc-staging/lib/libatelier_core.a \
+            -headers xc-staging/headers \
+            -output AtelierApp/AtelierCore.xcframework
 
       - name: Ensure XcodeGen is installed
         run: |
@@ -51,13 +146,10 @@ jobs:
           xcodegen --version
           xcodebuild -version
 
-      - name: Build Universal AtelierCore.xcframework (UniFFI + staticlib)
-        run: ./scripts/build-xcframework.sh --universal
-
       - name: Generate AtelierApp.xcodeproj deterministically via XcodeGen
         run: cd AtelierApp && xcodegen generate
 
-      - name: Build Wardrobe Atelier Release .app (Universal2 + Metal Shaders)
+      - name: Build Wardrobe Atelier Release .app (Universal2 + Metal Shaders + QuickLook)
         run: |
           xcodebuild \
             -project AtelierApp/AtelierApp.xcodeproj \

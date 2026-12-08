@@ -2,85 +2,88 @@
   <img src="./app-icon.png" alt="Wardrobe Atelier App Icon" width="128" height="128" />
 </p>
 
-<h1 align="center">Wardrobe Atelier</h1>
+<h1 align="center">Wardrobe Atelier v2.0</h1>
 
 <p align="center">
-  <strong>Offline-first macOS desktop dashboard for personal clothing, heritage footwear, garment care checklists, sizing profiles, and incoming parcel tracking.</strong>
+  <strong>Native macOS SwiftUI + Metal 3 + Rust LanceDB/BLAKE3 wardrobe, heritage footwear, patina, spatial lookbook &amp; cryptographic provenance vault.</strong>
 </p>
 
 ---
 
-## Features
+## Highlights in v2.0
 
-- **100% Offline & Private by Default:** Built with **Tauri v2**, compiled Tailwind CSS, Chart.js, and Lucide icons. Zero external CDNs, zero telemetry, and zero cloud accounts required.
-- **Unlimited Local Mac Storage:** Stores your wardrobe ledger and high-resolution garment photography directly on disk inside `~/Library/Application Support/com.wardrobeatelier.app/wardrobe.json` (automatically backed up by macOS Time Machine, with no 5 MB browser `localStorage` quota limits).
-- **Closet Gallery & Compact Ledger:** Filter by garment category, season, status (*Owned*, *In Transit*, *Watchlist*), or favorites, and log wears in one click.
-- **Incoming Shipments & Provenance:** Group incoming orders by Order Reference, copy carrier tracking numbers, open carrier tracking pages (UPS, DHL Express, FedEx, USPS, Royal Mail) in your default browser, and mark parcels delivered.
-- **Analytics & Cost-Per-Wear:** Visualize category distribution, seasonality mix, retail discounts captured, shipping/customs duties, and per-item cost-per-wear.
-- **Sizing Reference & Outfit Pairing Studio:** Save brand-specific measurements/shoe lasts, preview top + trouser + footwear combinations, and log wear across an entire outfit simultaneously.
-- **macOS Keyboard Shortcuts:**
-  - `⌘N` — Add New Piece
-  - `⌘I` — Open Local Vault, Backup & Import
-  - `⌘F` or `/` — Search Closet
-  - `⌘1` – `⌘4` — Switch Tabs (*Closet*, *Shipments*, *Analytics*, *Sizing & Outfits*)
-  - `Esc` — Close Modal
+- **100% Offline & Private by Default:** Zero telemetry, zero cloud accounts, and zero unprompted network calls.
+- **Native macOS 14+ Craftsmanship (`AtelierApp`):** 120Hz ProMotion virtualized **Editorial Masonry**, **Gallery Grid**, and **Compact Ledger** views; `NSVisualEffectView` vibrancy sidebar; bundled offline variable editorial fonts (`Newsreader`, `Plus Jakarta Sans`, `JetBrains Mono`); and wide-gamut **OKLCH → Display-P3** themes (**Archival Linen** & **Candlelit Atelier / Dark Walnut**).
+- **Embedded Rust Multimodal Core (`atelier-core` + Mozilla `UniFFI`):** Embedded **LanceDB** tables, content-addressed **BLAKE3** media vault with parallel **AVIF** mipmaps (256px / 800px / lossless), instantaneous **APFS `clonefile(2)`** copy-on-write snapshots, and automatic lossless migration from v1.0 `wardrobe.json`.
+- **Zero-Touch Ingestion & Metal Material Shaders:** Continuity Camera (`⌘⇧C`) + Tier-0 Apple Vision foreground alpha cutouts, masked OKLCH color palettes, PDF/receipt/care-tag OCR auto-fill, and physically-based `.metal` shaders for pebble-grain calfskin, suede/flannel nap, and worsted-wool twill sheen.
+- **Chrono-Patina & Tactile Care Rituals:** Sub-2px homography photo alignment, draggable **Brass-Divider Patina Curtain**, pixel-pair **CIELAB $\Delta E_{2000}$** burnish/fade heatmaps, 36h **Cedar-Rest Halos**, and fountain-pen + brass wax-seal care rituals with trackpad haptics.
+- **Infinite 2.5D Spatial Lookbook, Fit Blueprints & 3D Turntables:** 120fps Savile Row cutting-table outfit canvas (`⌘4`) with studio light harmonization, interactive chalk-on-linen anatomical jacket/shirt/trouser/shoe-last blueprints (`⌘5`) with fiducial camera calibration (±2mm) and a **12-Last Cross-Brand Heritage Translation Graph** (Alden Barrie, C&J 325, EG 202, etc.), plus RealityKit/SceneKit **3D Heritage Turntables**.
+- **Modular On-Device Intelligence, P2P Sync & Signed PDF/A Dossiers:**
+  - **3-Tier Modular AI:** Tier 0 built into macOS (0 MB overhead); opt-in checksum-verified Tier 1 (SigLIP-2 `< 20ms` Vibe & Reverse Editorial Look Search + 2D UMAP Style Constellation) and Tier 2 (Watchlist 24-Month CPW + VLM Simulator & Studio Relighting).
+  - **Serverless P2P Sync:** Conflict-free **Loro CRDT** delta merge over **Iroh QUIC P2P** + mDNS LAN discovery encrypted end-to-end with **XChaCha20-Poly1305** and paired via ephemeral QR code.
+  - **Touch ID Cryptographic Provenance & Embedded Typst PDF/A:** Per-garment BLAKE3 Merkle chains signed via **Touch ID (Ed25519)** and compiled offline in `< 100ms` into print-ready **PDF/A-2b Insurance & Appraisal Dossiers**.
+  - **Deep macOS System Fabric:** CoreSpotlight (`⌘Space` → `wardrobe://item/<id>`), `MenuBarExtra` quick outfit logger, Tear-Off always-on-top **Sizing Quick-Card** (`⌘⇧S`) & **Optical Weave Loupe** (`Space`), and `.atelier` **QuickLook Extension**.
 
 ---
 
 ## Download & Install on macOS
 
-### For Users (Downloading from GitHub)
-1. Go to the [**Releases**](../../releases) tab (or the latest **Actions → Build macOS App (.dmg)** run) and download **`Wardrobe-Atelier-macOS-universal.dmg`** (runs natively on both Apple Silicon M1–M4 and Intel Macs).
+1. Open the [**Releases**](../../releases) tab and download **`Wardrobe-Atelier-v2-macOS.dmg`** (Universal2 binary for Apple Silicon M1–M4 and Intel Macs running macOS 14 Sonoma or newer; ≤ 45 MB installer).
 2. Double-click the `.dmg` and drag **Wardrobe Atelier** into **Applications**.
-3. **One-Time First Launch Step:** Because Wardrobe Atelier is distributed free of charge without a \$99/year Apple Developer notarization signature, macOS Gatekeeper asks for one-time confirmation on downloaded copies:
-   - Attempt to open **Wardrobe Atelier** once from `/Applications` (click **Done** on the prompt).
-   - Go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to *Wardrobe Atelier*.
-   - *(Power-user shortcut: `xattr -cr "/Applications/Wardrobe Atelier.app"` in Terminal.)*
+3. **First-Launch Gatekeeper Step (Free Ad-Hoc Signed Distribution):**
+   ```bash
+   xattr -cr "/Applications/Wardrobe Atelier.app"
+   open "/Applications/Wardrobe Atelier.app"
+   ```
+   *(Or attempt to open **Wardrobe Atelier** from `/Applications`, then open **System Settings → Privacy & Security** and click **Open Anyway**.)*
+
+Existing v1.0 data in `~/Library/Application Support/com.wardrobeatelier.app/wardrobe.json` is automatically backed up via APFS `clonefile` (`wardrobe.v1.backup.<timestamp>.json`) and migrated losslessly on first launch.
 
 ---
 
-## Publishing a New `.dmg` Download on GitHub (Zero Local Setup Required)
+## Keyboard Shortcuts
 
-This repository includes [`.github/workflows/release-macos.yml`](./.github/workflows/release-macos.yml), which uses GitHub's free macOS runners to compile a Universal `.dmg` automatically:
-
-- **Option A — 1-Click Test Build (No Release Tag):**
-  1. Open your repository on GitHub → click the **Actions** tab.
-  2. Select **Build macOS App (.dmg)** → click **Run workflow**.
-  3. When finished (~4–6 minutes), download **`Wardrobe-Atelier-macOS-Universal-Installer`** from the bottom of the workflow summary page.
-
-- **Option B — Publish a Public/Shareable GitHub Release:**
-  Tag a version and push it (or create a release tag in the GitHub UI):
-  ```bash
-  git tag v1.0.0
-  git push origin v1.0.0
-  ```
-  GitHub Actions automatically builds `Wardrobe-Atelier-macOS-universal.dmg` and attaches it to your repository's **Releases** page for anyone to download.
+| Shortcut | Action |
+| :--- | :--- |
+| `⌘N` / `⌘⇧N` | New Garment or Footwear / New Incoming Shipment |
+| `⌘⇧C` | Continuity Camera — Take Photo or Scan Receipt from iPhone |
+| `⌘F` | Search Closet & Semantic Vibe Search |
+| `⌘1` – `⌘5` | Closet · Shipments · Analytics & Constellation · Spatial Lookbook · Fit Blueprints |
+| `⌘⇧T` | Toggle Closet Time Scrubber |
+| `⌘⇧S` / `Space` | Pop Out Floating Sizing Quick-Card / Optical Weave Loupe |
+| `⌘I` / `⌘,` | Vault, P2P Sync, Signed PDF/A Dossier & On-Device Intelligence Settings |
 
 ---
 
-## Local Development & Building on Your Own Mac
+## Repository Structure
 
-If you want to run or build locally on macOS:
-
-### Prerequisites
-- **Node.js 20+**
-- **Xcode Command Line Tools:** `xcode-select --install`
-- **Rust Toolchain:** `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
-
-### Commands
-```bash
-# Install dependencies
-npm install
-
-# Run browser dev server (uses IndexedDB fallback vault)
-npm run dev
-
-# Launch native macOS Tauri desktop window in dev mode
-npm run tauri:dev
-
-# Build production macOS .app and .dmg locally (no Gatekeeper warning on your own Mac!)
-npm run tauri:build
+```text
+wardrobe-atelier/
+├── atelier-core/          # Rust workspace (LanceDB, BLAKE3/AVIF, APFS clonefile, Loro/Iroh E2EE, Merkle/Typst, UniFFI)
+├── AtelierApp/            # Native macOS 14+ SwiftUI + Metal ShaderLibrary + Vision/RealityKit/MLX application
+├── AtelierQuickLook/      # Native macOS QuickLook preview extension (.atelier backups)
+├── scripts/               # XCFramework builder, ULFO .dmg packager & <=50 MB / zero-weights guardrail verifier
+├── legacy-v1/             # Archived v1.0 Tauri/web source preserved cleanly
+└── .github/workflows/     # Parallel macOS Universal2 build, XCTest & GitHub Releases pipeline
 ```
 
-The locally built `.dmg` will appear in:
-`src-tauri/target/release/bundle/dmg/`
+---
+
+## Building Locally on macOS
+
+Prerequisites: **Xcode 15.4 / 16+**, **Rust (`rustup`)**, and `brew install xcodegen protobuf`.
+
+```bash
+# 1. Run all 30 Rust unit, 1,000-item stress, P2P QUIC E2EE & Typst PDF/A tests
+cargo test --manifest-path atelier-core/Cargo.toml --release
+
+# 2. Build AtelierCore.xcframework + UniFFI Swift bindings (add --universal for arm64 + x86_64)
+./scripts/build-xcframework.sh
+
+# 3. Generate AtelierApp.xcodeproj & build Release .app + .dmg
+(cd AtelierApp && xcodegen generate)
+xcodebuild -project AtelierApp/AtelierApp.xcodeproj -scheme AtelierApp -configuration Release -derivedDataPath build build
+xcodebuild -project AtelierApp/AtelierApp.xcodeproj -scheme AtelierApp -configuration Release -derivedDataPath build test
+./scripts/package-dmg.sh
+./scripts/verify-guardrails.sh
+```

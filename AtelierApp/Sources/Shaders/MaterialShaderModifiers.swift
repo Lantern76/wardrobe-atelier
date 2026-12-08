@@ -664,109 +664,37 @@ public enum PatinaDeltaERenderer {
         let lut = srgbLinearLUT
         let blend = min(max(blendIntensity, 0.0), 1.0)
 
-        struct RowKernelBuffers: @unchecked Sendable {
-            let bBase: UnsafePointer<UInt8>
-            let pBase: UnsafePointer<UInt8>
-            let oBase: UnsafeMutablePointer<UInt8>
-            let sBase: UnsafeMutablePointer<Double>
-            let mBase: UnsafeMutablePointer<Float>
-            let cBase: UnsafeMutablePointer<Int>
-            let brBase: UnsafeMutablePointer<Int>
-            let hBase: UnsafeMutablePointer<Int>
-        }
-
-        basePixels.withUnsafeBufferPointer { baseBuf in
-            patinaPixels.withUnsafeBufferPointer { patBuf in
-                outPixels.withUnsafeMutableBufferPointer { outBuf in
-                    rowSums.withUnsafeMutableBufferPointer { sumsPtr in
-                        rowMaxes.withUnsafeMutableBufferPointer { maxPtr in
-                            rowCounts.withUnsafeMutableBufferPointer { cntPtr in
-                                rowBurnished.withUnsafeMutableBufferPointer { burnPtr in
-                                    rowHistograms.withUnsafeMutableBufferPointer { histPtr in
-                                        let bufs = RowKernelBuffers(
-                                            bBase: baseBuf.baseAddress!,
-                                            pBase: patBuf.baseAddress!,
-                                            oBase: outBuf.baseAddress!,
-                                            sBase: sumsPtr.baseAddress!,
-                                            mBase: maxPtr.baseAddress!,
-                                            cBase: cntPtr.baseAddress!,
-                                            brBase: burnPtr.baseAddress!,
-                                            hBase: histPtr.baseAddress!
-                                        )
-
-                                        DispatchQueue.concurrentPerform(iterations: height) { y in
-                                            let bBase = bufs.bBase
-                                            let pBase = bufs.pBase
-                                            let oBase = bufs.oBase
-                                            let rowStart = y * bytesPerRow
-                                            var localSum: Double = 0.0
-                                            var localMax: Float = 0.0
-                                            var localCount: Int = 0
-                                            var localBurn: Int = 0
-                                            let histOffset = y * histBins
-
-                                            for x in 0..<width {
-                                                let idx = rowStart + (x << 2)
-                                                let a1 = bBase[idx + 3]
-                                                let a2 = pBase[idx + 3]
-                                                let maxAlpha = max(a1, a2)
-
-                                                if maxAlpha < 16 {
-                                                    oBase[idx] = 0
-                                                    oBase[idx + 1] = 0
-                                                    oBase[idx + 2] = 0
-                                                    oBase[idx + 3] = 0
-                                                    continue
-                                                }
-
-                                                // Unpremultiply 8-bit sRGB channels safely
-                                                let r1Byte = a1 == 255 ? Int(bBase[idx]) : min(255, (Int(bBase[idx]) * 255) / max(Int(a1), 1))
-                                                let g1Byte = a1 == 255 ? Int(bBase[idx + 1]) : min(255, (Int(bBase[idx + 1]) * 255) / max(Int(a1), 1))
-                                                let b1Byte = a1 == 255 ? Int(bBase[idx + 2]) : min(255, (Int(bBase[idx + 2]) * 255) / max(Int(a1), 1))
-
-                                                let r2Byte = a2 == 255 ? Int(pBase[idx]) : min(255, (Int(pBase[idx]) * 255) / max(Int(a2), 1))
-                                                let g2Byte = a2 == 255 ? Int(pBase[idx + 1]) : min(255, (Int(pBase[idx + 1]) * 255) / max(Int(a2), 1))
-                                                let b2Byte = a2 == 255 ? Int(pBase[idx + 2]) : min(255, (Int(pBase[idx + 2]) * 255) / max(Int(a2), 1))
-
-                                                let labA = linearRgbToLabD65(r: lut[r1Byte], g: lut[g1Byte], b: lut[b1Byte])
-                                                let labB = linearRgbToLabD65(r: lut[r2Byte], g: lut[g2Byte], b: lut[b2Byte])
-                                                let dE = ciede2000(lab1: labA, lab2: labB)
-
-                                                localSum += Double(dE)
-                                                if dE > localMax { localMax = dE }
-                                                localCount += 1
-                                                if dE >= 3.0 { localBurn += 1 }
-                                                let bin = min(histBins - 1, max(0, Int((dE / 32.0) * Float(histBins))))
-                                                bufs.hBase[histOffset + bin] += 1
-
-                                                let patSrgb = SIMD3<Float>(
-                                                    Float(r2Byte) / 255.0,
-                                                    Float(g2Byte) / 255.0,
-                                                    Float(b2Byte) / 255.0
-                                                )
-                                                let luma = 0.2126 * patSrgb.x + 0.7152 * patSrgb.y + 0.0722 * patSrgb.z
-                                                let reliefScale: Float = 0.85 + 0.28 * luma
-                                                let thermal = min(max(archivalThermalRamp(deltaE: dE) * reliefScale, SIMD3<Float>(repeating: 0.0)), SIMD3<Float>(repeating: 1.0))
-                                                let mixed = patSrgb * (1.0 - blend) + thermal * blend
-
-                                                let alphaScale = Float(maxAlpha)
-                                                oBase[idx]     = UInt8(min(255, max(0, Int((mixed.x * alphaScale).rounded()))))
-                                                oBase[idx + 1] = UInt8(min(255, max(0, Int((mixed.y * alphaScale).rounded()))))
-                                                oBase[idx + 2] = UInt8(min(255, max(0, Int((mixed.z * alphaScale).rounded()))))
-                                                oBase[idx + 3] = maxAlpha
-                                            }
-
-                                            bufs.sBase[y] = localSum
-                                            bufs.mBase[y] = localMax
-                                            bufs.cBase[y] = localCount
-                                            bufs.brBase[y] = localBurn
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        Self.withImagePointers(
+            basePixels: basePixels,
+            patinaPixels: patinaPixels,
+            outPixels: &outPixels
+        ) { bBase, pBase, oBase in
+            Self.withStatsPointers(
+                rowSums: &rowSums,
+                rowMaxes: &rowMaxes,
+                rowCounts: &rowCounts,
+                rowBurnished: &rowBurnished,
+                rowHistograms: &rowHistograms
+            ) { sBase, mBase, cBase, brBase, hBase in
+                let bufs = RowKernelBuffers(
+                    bBase: bBase,
+                    pBase: pBase,
+                    oBase: oBase,
+                    sBase: sBase,
+                    mBase: mBase,
+                    cBase: cBase,
+                    brBase: brBase,
+                    hBase: hBase
+                )
+                Self.evaluateDeltaERows(
+                    width: width,
+                    height: height,
+                    bytesPerRow: bytesPerRow,
+                    histBins: histBins,
+                    blend: blend,
+                    lut: lut,
+                    bufs: bufs
+                )
             }
         }
 
@@ -824,5 +752,151 @@ public enum PatinaDeltaERenderer {
             burnishedFraction: burnFraction,
             evaluatedPixelCount: totalPixels
         )
+    }
+
+    private struct RowKernelBuffers: @unchecked Sendable {
+        let bBase: UnsafePointer<UInt8>
+        let pBase: UnsafePointer<UInt8>
+        let oBase: UnsafeMutablePointer<UInt8>
+        let sBase: UnsafeMutablePointer<Double>
+        let mBase: UnsafeMutablePointer<Float>
+        let cBase: UnsafeMutablePointer<Int>
+        let brBase: UnsafeMutablePointer<Int>
+        let hBase: UnsafeMutablePointer<Int>
+    }
+
+    private static func withImagePointers(
+        basePixels: [UInt8],
+        patinaPixels: [UInt8],
+        outPixels: inout [UInt8],
+        body: (UnsafePointer<UInt8>, UnsafePointer<UInt8>, UnsafeMutablePointer<UInt8>) -> Void
+    ) {
+        basePixels.withUnsafeBufferPointer { baseBuf in
+            patinaPixels.withUnsafeBufferPointer { patBuf in
+                outPixels.withUnsafeMutableBufferPointer { outBuf in
+                    guard let bPtr = baseBuf.baseAddress,
+                          let pPtr = patBuf.baseAddress,
+                          let oPtr = outBuf.baseAddress else { return }
+                    body(bPtr, pPtr, oPtr)
+                }
+            }
+        }
+    }
+
+    private static func withStatsPointers(
+        rowSums: inout [Double],
+        rowMaxes: inout [Float],
+        rowCounts: inout [Int],
+        rowBurnished: inout [Int],
+        rowHistograms: inout [Int],
+        body: (
+            UnsafeMutablePointer<Double>,
+            UnsafeMutablePointer<Float>,
+            UnsafeMutablePointer<Int>,
+            UnsafeMutablePointer<Int>,
+            UnsafeMutablePointer<Int>
+        ) -> Void
+    ) {
+        rowSums.withUnsafeMutableBufferPointer { sumsPtr in
+            rowMaxes.withUnsafeMutableBufferPointer { maxPtr in
+                rowCounts.withUnsafeMutableBufferPointer { cntPtr in
+                    rowBurnished.withUnsafeMutableBufferPointer { burnPtr in
+                        rowHistograms.withUnsafeMutableBufferPointer { histPtr in
+                            guard let sPtr = sumsPtr.baseAddress,
+                                  let mPtr = maxPtr.baseAddress,
+                                  let cPtr = cntPtr.baseAddress,
+                                  let brPtr = burnPtr.baseAddress,
+                                  let hPtr = histPtr.baseAddress else { return }
+                            body(sPtr, mPtr, cPtr, brPtr, hPtr)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func evaluateDeltaERows(
+        width: Int,
+        height: Int,
+        bytesPerRow: Int,
+        histBins: Int,
+        blend: Float,
+        lut: [Float],
+        bufs: RowKernelBuffers
+    ) {
+        DispatchQueue.concurrentPerform(iterations: height) { y in
+            let bBase = bufs.bBase
+            let pBase = bufs.pBase
+            let oBase = bufs.oBase
+            let rowStart = y * bytesPerRow
+            var localSum: Double = 0.0
+            var localMax: Float = 0.0
+            var localCount: Int = 0
+            var localBurn: Int = 0
+            let histOffset = y * histBins
+
+            for x in 0..<width {
+                let idx = rowStart + (x << 2)
+                let a1 = bBase[idx + 3]
+                let a2 = pBase[idx + 3]
+                let maxAlpha = max(a1, a2)
+
+                if maxAlpha < 16 {
+                    oBase[idx] = 0
+                    oBase[idx + 1] = 0
+                    oBase[idx + 2] = 0
+                    oBase[idx + 3] = 0
+                    continue
+                }
+
+                let a1Int = max(Int(a1), 1)
+                let r1Byte = a1 == 255 ? Int(bBase[idx]) : min(255, (Int(bBase[idx]) * 255) / a1Int)
+                let g1Byte = a1 == 255 ? Int(bBase[idx + 1]) : min(255, (Int(bBase[idx + 1]) * 255) / a1Int)
+                let b1Byte = a1 == 255 ? Int(bBase[idx + 2]) : min(255, (Int(bBase[idx + 2]) * 255) / a1Int)
+
+                let a2Int = max(Int(a2), 1)
+                let r2Byte = a2 == 255 ? Int(pBase[idx]) : min(255, (Int(pBase[idx]) * 255) / a2Int)
+                let g2Byte = a2 == 255 ? Int(pBase[idx + 1]) : min(255, (Int(pBase[idx + 1]) * 255) / a2Int)
+                let b2Byte = a2 == 255 ? Int(pBase[idx + 2]) : min(255, (Int(pBase[idx + 2]) * 255) / a2Int)
+
+                let labA = linearRgbToLabD65(r: lut[r1Byte], g: lut[g1Byte], b: lut[b1Byte])
+                let labB = linearRgbToLabD65(r: lut[r2Byte], g: lut[g2Byte], b: lut[b2Byte])
+                let dE = ciede2000(lab1: labA, lab2: labB)
+
+                localSum += Double(dE)
+                if dE > localMax { localMax = dE }
+                localCount += 1
+                if dE >= 3.0 { localBurn += 1 }
+                let bin = min(histBins - 1, max(0, Int((dE / 32.0) * Float(histBins))))
+                bufs.hBase[histOffset + bin] += 1
+
+                let inv255: Float = 1.0 / 255.0
+                let patR = Float(r2Byte) * inv255
+                let patG = Float(g2Byte) * inv255
+                let patB = Float(b2Byte) * inv255
+                let luma: Float = 0.2126 * patR + 0.7152 * patG + 0.0722 * patB
+                let reliefScale: Float = 0.85 + 0.28 * luma
+                let ramp = archivalThermalRamp(deltaE: dE)
+                let tR = min(max(ramp.x * reliefScale, 0.0), 1.0)
+                let tG = min(max(ramp.y * reliefScale, 0.0), 1.0)
+                let tB = min(max(ramp.z * reliefScale, 0.0), 1.0)
+
+                let keep = 1.0 - blend
+                let mR = patR * keep + tR * blend
+                let mG = patG * keep + tG * blend
+                let mB = patB * keep + tB * blend
+
+                let alphaScale = Float(maxAlpha)
+                oBase[idx]     = UInt8(min(255, max(0, Int((mR * alphaScale).rounded()))))
+                oBase[idx + 1] = UInt8(min(255, max(0, Int((mG * alphaScale).rounded()))))
+                oBase[idx + 2] = UInt8(min(255, max(0, Int((mB * alphaScale).rounded()))))
+                oBase[idx + 3] = maxAlpha
+            }
+
+            bufs.sBase[y] = localSum
+            bufs.mBase[y] = localMax
+            bufs.cBase[y] = localCount
+            bufs.brBase[y] = localBurn
+        }
     }
 }
