@@ -1,0 +1,80 @@
+name: Build macOS App (.dmg)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-universal:
+    name: Build Universal macOS Installer (Apple Silicon + Intel)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Set up Rust stable (Apple Silicon + Intel targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install frontend & Tauri CLI dependencies
+        run: npm ci
+
+      - name: Build Universal macOS .app & .dmg (Ad-Hoc Signed)
+        run: npx tauri build --target universal-apple-darwin
+
+      - name: Prepare clean downloadable installer artifacts
+        run: |
+          mkdir -p release-assets
+          DMG_FILE=$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -name "*.dmg" | head -n 1)
+          APP_DIR="src-tauri/target/universal-apple-darwin/release/bundle/macos/Wardrobe Atelier.app"
+
+          cp "$DMG_FILE" "release-assets/Wardrobe-Atelier-macOS-universal.dmg"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "release-assets/Wardrobe-Atelier-macOS-universal.app.zip"
+          shasum -a 256 release-assets/* > release-assets/SHA256SUMS.txt
+          ls -lh release-assets/
+
+      - name: Upload macOS .dmg to GitHub Actions Run Summary
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wardrobe-Atelier-macOS-Universal-Installer
+          path: release-assets/*
+          retention-days: 90
+
+      - name: Publish to GitHub Releases (on version tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
+          body: |
+            ## Wardrobe Atelier for macOS (Universal — Apple Silicon & Intel)
+
+            ### Installation
+            1. Download **`Wardrobe-Atelier-macOS-universal.dmg`** below.
+            2. Open the `.dmg` and drag **Wardrobe Atelier** into your **Applications** folder.
+
+            ### First-Launch Note (Free / Community Distribution)
+            Because Wardrobe Atelier is distributed directly for free outside the Mac App Store without a paid Apple Developer ID notarization certificate, macOS displays a one-time security check the **very first time** you open a browser-downloaded copy:
+            1. Try opening **Wardrobe Atelier** from `/Applications` (click **Done** on the initial prompt).
+            2. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to *Wardrobe Atelier*.
+            *(Alternatively, run `xattr -cr "/Applications/Wardrobe Atelier.app"` once in Terminal.)*
+
+            All subsequent launches open immediately like any other Mac app. Your wardrobe data and garment photos remain 100% offline in `~/Library/Application Support/com.wardrobeatelier.app/`.

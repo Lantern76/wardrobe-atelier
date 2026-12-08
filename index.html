@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Wardrobe Atelier — Offline-first personal clothing, heritage footwear, garment care, and incoming shipment tracker for macOS." />
+  <title>Wardrobe Atelier</title>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- Hidden quick photo uploader for cards -->
+  <input id="quick-photo-input" type="file" accept="image/*" class="hidden" />
+
+  <!-- Top Header -->
+  <header class="sticky top-0 z-30 bg-[#F7F5F0]/95 backdrop-blur border-b border-[#E7E2D8]">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-[#1C1917] text-[#F7F5F0] flex items-center justify-center shrink-0 shadow-sm">
+            <i data-lucide="shirt" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <h1 class="text-lg sm:text-xl font-semibold tracking-tight text-[#1C1917] truncate">Wardrobe Atelier</h1>
+              <span id="vault-status-pill" class="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#EFECE5] text-[#57534E]">
+                <i data-lucide="hard-drive" class="w-3 h-3 text-[#9A5B25]"></i>
+                <span id="vault-status-text">Local Offline Vault</span>
+              </span>
+            </div>
+            <p class="text-xs text-[#57534E] truncate">Personal Clothing, Heritage Footwear, Care &amp; Order Tracker</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-import-export" type="button" title="Backup, Restore &amp; Vault (⌘I)" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-[#1C1917] bg-white border border-[#D6CFC2] rounded-lg hover:bg-[#EFECE5] transition">
+            <i data-lucide="arrow-up-down" class="w-4 h-4 text-[#57534E]"></i>
+            <span class="hidden sm:inline">Backup / Import</span>
+          </button>
+          <button id="btn-open-add" type="button" title="Add New Item (⌘N)" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium text-white bg-[#9A5B25] rounded-lg hover:bg-[#824B1D] transition shadow-sm">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>Add Item</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav aria-label="Dashboard sections" class="mt-3 flex items-center justify-between gap-2 overflow-x-auto pb-0.5">
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-tab="closet" class="tab-btn active whitespace-nowrap inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-[#57534E] hover:text-[#1C1917]">
+            <i data-lucide="layout-grid" class="w-4 h-4"></i>
+            <span>Overview &amp; Closet</span>
+          </button>
+          <button type="button" data-tab="shipments" class="tab-btn whitespace-nowrap inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-[#57534E] hover:text-[#1C1917]">
+            <i data-lucide="package" class="w-4 h-4"></i>
+            <span>Shipments</span>
+            <span id="nav-transit-badge" class="ml-0.5 px-1.5 py-0.5 text-[11px] font-semibold rounded-full bg-[#9A5B25]/15 text-[#9A5B25]">0</span>
+          </button>
+          <button type="button" data-tab="analytics" class="tab-btn whitespace-nowrap inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-[#57534E] hover:text-[#1C1917]">
+            <i data-lucide="bar-chart-3" class="w-4 h-4"></i>
+            <span>Analytics</span>
+          </button>
+          <button type="button" data-tab="sizing" class="tab-btn whitespace-nowrap inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-[#57534E] hover:text-[#1C1917]">
+            <i data-lucide="ruler" class="w-4 h-4"></i>
+            <span>Sizing &amp; Outfits</span>
+          </button>
+        </div>
+        <span class="hidden lg:inline-block text-[11px] text-[#78716C] shrink-0">
+          Shortcuts: <kbd class="px-1.5 py-0.5 bg-white border border-[#DFD9CE] rounded text-[10px] font-mono">⌘N</kbd> Add ·
+          <kbd class="px-1.5 py-0.5 bg-white border border-[#DFD9CE] rounded text-[10px] font-mono">/</kbd> Search ·
+          <kbd class="px-1.5 py-0.5 bg-white border border-[#DFD9CE] rounded text-[10px] font-mono">⌘1–4</kbd> Tabs
+        </span>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- KPI Row -->
+    <section id="kpi-strip" class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div class="card-surface p-4">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-[#57534E]">Tracked Pieces</span>
+          <span class="w-8 h-8 rounded-lg bg-[#1E3A5F]/10 text-[#1E3A5F] flex items-center justify-center">
+            <i data-lucide="layers" class="w-4 h-4"></i>
+          </span>
+        </div>
+        <p id="kpi-total" class="mt-2 text-2xl sm:text-3xl font-bold text-[#1C1917]">0</p>
+        <p id="kpi-total-sub" class="mt-0.5 text-xs text-[#57534E]">0 owned · 0 incoming · 0 watch</p>
+      </div>
+
+      <div class="card-surface p-4 cursor-pointer hover:border-[#9A5B25]/40 transition" id="kpi-card-transit" title="View active shipments">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-[#57534E]">In Transit</span>
+          <span class="w-8 h-8 rounded-lg bg-[#9A5B25]/10 text-[#9A5B25] flex items-center justify-center">
+            <i data-lucide="truck" class="w-4 h-4"></i>
+          </span>
+        </div>
+        <p id="kpi-transit" class="mt-2 text-2xl sm:text-3xl font-bold text-[#9A5B25]">0</p>
+        <p id="kpi-transit-sub" class="mt-0.5 text-xs text-[#57534E]">No active shipments</p>
+      </div>
+
+      <div class="card-surface p-4">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-[#57534E]">In Closet</span>
+          <span class="w-8 h-8 rounded-lg bg-emerald-700/10 text-emerald-800 flex items-center justify-center">
+            <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+          </span>
+        </div>
+        <p id="kpi-owned" class="mt-2 text-2xl sm:text-3xl font-bold text-[#1C1917]">0</p>
+        <p id="kpi-owned-sub" class="mt-0.5 text-xs text-[#57534E]">Ready to wear · 0 wears</p>
+      </div>
+
+      <div class="card-surface p-4">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium uppercase tracking-wider text-[#57534E]">Verified Spend</span>
+          <span class="w-8 h-8 rounded-lg bg-[#1C1917]/10 text-[#1C1917] flex items-center justify-center">
+            <i data-lucide="receipt" class="w-4 h-4"></i>
+          </span>
+        </div>
+        <p id="kpi-spend" class="mt-2 text-lg sm:text-xl font-bold text-[#1C1917] leading-tight">$0.00</p>
+        <p id="kpi-spend-sub" class="mt-1 text-xs text-[#57534E]">Includes shipping &amp; duties</p>
+      </div>
+    </section>
+
+    <!-- VIEW 1: OVERVIEW & CLOSET -->
+    <section id="view-closet" class="space-y-5">
+      <!-- First-Run Empty Wardrobe Onboarding -->
+      <div id="onboarding-state" class="hidden card-surface p-8 sm:p-10 atelier-weave">
+        <div class="max-w-2xl mx-auto text-center space-y-4">
+          <div class="w-14 h-14 mx-auto rounded-2xl bg-[#1C1917] text-[#F7F5F0] flex items-center justify-center shadow-md">
+            <i data-lucide="shirt" class="w-7 h-7"></i>
+          </div>
+          <div class="space-y-1.5">
+            <h2 class="text-xl font-semibold text-[#1C1917]">Welcome to Wardrobe Atelier</h2>
+            <p class="text-sm text-[#57534E] leading-relaxed">
+              Your wardrobe data and high-resolution garment photos stay 100% private on your Mac. Start by adding your first piece, restoring a backup file, or exploring a sample closet.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button id="btn-onboard-add" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium bg-[#9A5B25] text-white rounded-xl hover:bg-[#824B1D] transition shadow-sm">
+              <i data-lucide="plus" class="w-4 h-4"></i>
+              <span>Add First Piece</span>
+            </button>
+            <button id="btn-onboard-import" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium bg-[#1C1917] text-white rounded-xl hover:bg-[#292524] transition shadow-sm">
+              <i data-lucide="folder-open" class="w-4 h-4"></i>
+              <span>Import Backup JSON / CSV</span>
+            </button>
+            <button id="btn-onboard-demo" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium bg-white border border-[#D6CFC2] text-[#1C1917] rounded-xl hover:bg-[#EFECE5] transition">
+              <i data-lucide="sparkles" class="w-4 h-4 text-[#9A5B25]"></i>
+              <span>Load Sample Demo Closet</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Filter & Search Toolbar -->
+      <div id="closet-toolbar" class="card-surface p-4 space-y-3.5">
+        <div class="flex flex-col lg:flex-row gap-3">
+          <div class="relative flex-1">
+            <i data-lucide="search" class="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input id="search-input" type="text" placeholder="Search by item, brand, color, size, or order #..." class="w-full pl-9 pr-3 py-2 text-sm bg-[#FAF9F6] border border-[#DFD9CE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/30 focus:border-[#1E3A5F]" />
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="status-filter" aria-label="Filter by status" class="px-3 py-2 text-sm bg-[#FAF9F6] border border-[#DFD9CE] rounded-lg text-[#1C1917] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/30">
+              <option value="All">All Statuses</option>
+              <option value="In Transit">In Transit</option>
+              <option value="Owned">Owned</option>
+              <option value="Watchlist">Watchlist</option>
+            </select>
+            <select id="season-filter" aria-label="Filter by season" class="px-3 py-2 text-sm bg-[#FAF9F6] border border-[#DFD9CE] rounded-lg text-[#1C1917] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/30">
+              <option value="All">All Seasons</option>
+              <option value="Fall / Winter">Fall / Winter</option>
+              <option value="Spring / Summer">Spring / Summer</option>
+              <option value="All-Season">All-Season</option>
+            </select>
+            <select id="sort-select" aria-label="Sort items" class="px-3 py-2 text-sm bg-[#FAF9F6] border border-[#DFD9CE] rounded-lg text-[#1C1917] focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/30">
+              <option value="status">Sort: Status</option>
+              <option value="name">Sort: Name (A–Z)</option>
+              <option value="brand">Sort: Brand</option>
+              <option value="wears">Sort: Most Worn</option>
+              <option value="price-desc">Sort: Price (High–Low)</option>
+            </select>
+            <button id="btn-favorites-only" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium bg-[#FAF9F6] border border-[#DFD9CE] rounded-lg text-[#57534E] hover:bg-[#EFECE5] transition">
+              <i data-lucide="heart" class="w-4 h-4"></i>
+              <span>Favorites</span>
+            </button>
+            <!-- View Mode Toggle -->
+            <div class="inline-flex rounded-lg border border-[#DFD9CE] bg-[#FAF9F6] p-0.5" role="group" aria-label="View mode">
+              <button id="btn-view-grid" type="button" aria-label="Gallery grid view" class="px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#1C1917] text-white transition inline-flex items-center gap-1">
+                <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+                <span class="hidden sm:inline">Grid</span>
+              </button>
+              <button id="btn-view-table" type="button" aria-label="Compact table view" class="px-2.5 py-1.5 rounded-md text-xs font-medium text-[#57534E] hover:text-[#1C1917] transition inline-flex items-center gap-1">
+                <i data-lucide="list" class="w-3.5 h-3.5"></i>
+                <span class="hidden sm:inline">Table</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Category Pills -->
+        <div id="category-pills" class="flex flex-wrap items-center gap-1.5">
+          <!-- Rendered dynamically -->
+        </div>
+      </div>
+
+      <!-- Result Count -->
+      <div id="results-bar" class="flex items-center justify-between text-xs text-[#57534E] px-0.5">
+        <span id="results-count">Showing 0 items</span>
+        <button id="btn-clear-filters" type="button" class="hidden text-[#9A5B25] hover:underline font-medium">Clear filters</button>
+      </div>
+
+      <!-- Items Grid -->
+      <div id="items-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <!-- Rendered dynamically -->
+      </div>
+
+      <!-- Compact Table View -->
+      <div id="items-table-wrap" class="hidden card-surface overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-[#FAF9F6] text-xs uppercase tracking-wider text-[#57534E] border-b border-[#E7E2D8]">
+                <th class="py-3 px-4 font-medium">Piece</th>
+                <th class="py-3 px-4 font-medium">Category</th>
+                <th class="py-3 px-4 font-medium">Size / Fit</th>
+                <th class="py-3 px-4 font-medium">Season</th>
+                <th class="py-3 px-4 font-medium">Status</th>
+                <th class="py-3 px-4 font-medium text-right">Price</th>
+                <th class="py-3 px-4 font-medium text-center">Wears</th>
+                <th class="py-3 px-4 font-medium text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="items-table-tbody" class="divide-y divide-[#EFECE5]">
+              <!-- Rendered dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Filtered Empty State -->
+      <div id="empty-state" class="hidden card-surface p-10 text-center">
+        <div class="w-12 h-12 mx-auto rounded-full bg-[#EFECE5] text-[#57534E] flex items-center justify-center mb-3">
+          <i data-lucide="search-x" class="w-6 h-6"></i>
+        </div>
+        <h3 class="text-base font-semibold text-[#1C1917]">No clothing items match your filters</h3>
+        <p class="mt-1 text-sm text-[#57534E]">Try clearing a filter or add a new piece to your wardrobe.</p>
+        <button id="btn-empty-reset" type="button" class="mt-4 px-4 py-2 text-sm font-medium bg-[#1C1917] text-white rounded-lg hover:bg-[#292524] transition">Reset Filters</button>
+      </div>
+    </section>
+
+    <!-- VIEW 2: SHIPMENTS & ORDERS -->
+    <section id="view-shipments" class="hidden space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-lg font-semibold text-[#1C1917]">Active Shipments &amp; Order Provenance</h2>
+          <p class="text-xs sm:text-sm text-[#57534E]">Track incoming parcels, carrier tracking links, customs duties, and order deliveries.</p>
+        </div>
+        <button id="btn-add-incoming" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#9A5B25] text-white rounded-lg hover:bg-[#824B1D] transition">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          <span>Add Incoming Order</span>
+        </button>
+      </div>
+      <div id="shipments-container" class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <!-- Rendered dynamically -->
+      </div>
+    </section>
+
+    <!-- VIEW 3: ANALYTICS & INSIGHTS -->
+    <section id="view-analytics" class="hidden space-y-5">
+      <!-- Dynamic Order & Care Summary Banner -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <div class="card-surface p-4 bg-white">
+          <span class="text-xs font-medium text-[#57534E]">Retail Discount Captured</span>
+          <p id="analytics-savings" class="text-xl font-bold text-emerald-800 mt-1">$0.00</p>
+          <p id="analytics-savings-sub" class="text-xs text-[#57534E] mt-0.5">Calculated from retail vs. paid price</p>
+        </div>
+        <div class="card-surface p-4 bg-white">
+          <span class="text-xs font-medium text-[#57534E]">Shipping &amp; Customs Duties</span>
+          <p id="analytics-duties" class="text-xl font-bold text-[#1C1917] mt-1">$0.00</p>
+          <p id="analytics-duties-sub" class="text-xs text-[#57534E] mt-0.5">Tracked across international &amp; domestic orders</p>
+        </div>
+        <div class="card-surface p-4 bg-white">
+          <span class="text-xs font-medium text-[#57534E]">Care Tasks Completed</span>
+          <p id="analytics-care" class="text-xl font-bold text-[#1E3A5F] mt-1">0 checks</p>
+          <p class="text-xs text-[#57534E] mt-0.5">Click any item card to open its Care Checklist</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div class="card-surface p-5">
+          <div class="mb-3">
+            <h2 class="text-base font-semibold text-[#1C1917]">Wardrobe by Category</h2>
+            <p class="text-xs text-[#57534E]">Distribution across tracked items</p>
+          </div>
+          <div class="relative h-64">
+            <canvas id="chart-category"></canvas>
+          </div>
+        </div>
+
+        <div class="card-surface p-5">
+          <div class="mb-3">
+            <h2 class="text-base font-semibold text-[#1C1917]">Status Breakdown</h2>
+            <p class="text-xs text-[#57534E]">Owned vs. In Transit vs. Watchlist</p>
+          </div>
+          <div class="relative h-64">
+            <canvas id="chart-status"></canvas>
+          </div>
+        </div>
+
+        <div class="card-surface p-5">
+          <div class="mb-3">
+            <h2 class="text-base font-semibold text-[#1C1917]">Seasonality Mix</h2>
+            <p class="text-xs text-[#57534E]">Coverage across seasons</p>
+          </div>
+          <div class="relative h-64">
+            <canvas id="chart-season"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cost Per Wear & Spend Table -->
+      <div class="card-surface overflow-hidden">
+        <div class="p-5 border-b border-[#E7E2D8] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold text-[#1C1917]">Cost-Per-Wear &amp; Order Ledger</h2>
+            <p class="text-xs text-[#57534E]">Adjust wears right from the ledger or Closet tab to track value per wear.</p>
+          </div>
+          <span id="total-wears-pill" class="px-3 py-1 rounded-full text-xs font-medium bg-[#EFECE5] text-[#1C1917]">0 total wears logged</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-[#FAF9F6] text-xs uppercase tracking-wider text-[#57534E] border-b border-[#E7E2D8]">
+                <th class="py-3 px-4 font-medium">Item</th>
+                <th class="py-3 px-4 font-medium">Brand</th>
+                <th class="py-3 px-4 font-medium">Status</th>
+                <th class="py-3 px-4 font-medium text-right">Item Price</th>
+                <th class="py-3 px-4 font-medium text-right">Landed Cost</th>
+                <th class="py-3 px-4 font-medium text-center">Wears</th>
+                <th class="py-3 px-4 font-medium text-right">Cost / Wear</th>
+              </tr>
+            </thead>
+            <tbody id="ledger-tbody" class="divide-y divide-[#EFECE5]">
+              <!-- Rendered dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: SIZING & OUTFIT BUILDER -->
+    <section id="view-sizing" class="hidden space-y-6">
+      <!-- Personal Sizing Profile -->
+      <div class="card-surface p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-base font-semibold text-[#1C1917]">Personal Sizing Reference</h2>
+            <p class="text-xs text-[#57534E]">Record your garment measurements, footwear lasts, and tailoring notes. Click any card to edit.</p>
+          </div>
+          <button id="btn-add-size" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1C1917] text-white rounded-lg hover:bg-[#292524] transition">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+            <span>Add Measurement</span>
+          </button>
+        </div>
+        <div id="sizing-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <!-- Rendered dynamically -->
+        </div>
+      </div>
+
+      <!-- Interactive Outfit Builder -->
+      <div class="card-surface p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold text-[#1C1917]">Outfit Pairing Studio</h2>
+            <p class="text-xs text-[#57534E]">Preview combinations visually, save go-to looks, and log wear across an entire outfit in one click.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btn-randomize-outfit" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#EFECE5] text-[#1C1917] rounded-lg hover:bg-[#E4DFD4] transition">
+              <i data-lucide="shuffle" class="w-3.5 h-3.5"></i>
+              <span>Suggest Pairing</span>
+            </button>
+            <button id="btn-wear-current-outfit" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#9A5B25] text-white rounded-lg hover:bg-[#824B1D] transition">
+              <i data-lucide="check" class="w-3.5 h-3.5"></i>
+              <span>Log Outfit Wear</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E7E2D8] space-y-2.5">
+            <label for="outfit-top" class="block text-xs font-semibold uppercase tracking-wider text-[#57534E]">Top / Shirt / Knit</label>
+            <select id="outfit-top" class="w-full px-3 py-2 text-sm bg-white border border-[#DFD9CE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/30"></select>
+            <div id="preview-top" class="pt-1"></div>
+          </div>
+
+          <div class="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E7E2D8] space-y-2.5">
+            <label for="outfit-bottom" class="block text-xs font-semibold uppercase tracking-wider text-[#57534E]">Trousers / Bottom</label>
+            <select id="outfit-bottom" class="w-full px-3 py-2 text-sm bg-white border border-[#DFD9CE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/30"></select>
+            <div id="preview-bottom" class="pt-1"></div>
+          </div>
+
+          <div class="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E7E2D8] space-y-2.5">
+            <label for="outfit-shoes" class="block text-xs font-semibold uppercase tracking-wider text-[#57534E]">Footwear</label>
+            <select id="outfit-shoes" class="w-full px-3 py-2 text-sm bg-white border border-[#DFD9CE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/30"></select>
+            <div id="preview-shoes" class="pt-1"></div>
+          </div>
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-2.5 pt-1">
+          <input id="outfit-name-input" type="text" placeholder="Outfit name (e.g., Autumn Smart-Casual, Weekend Travel)..." class="flex-1 px-3 py-2 text-sm bg-[#FAF9F6] border border-[#DFD9CE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/30" />
+          <button id="btn-save-outfit" type="button" class="px-4 py-2 text-sm font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] transition shrink-0">Save Outfit</button>
+        </div>
+
+        <div id="saved-outfits-list" class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+          <!-- Rendered dynamically -->
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ITEM DETAIL & CARE MODAL -->
+  <div id="detail-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-[#E7E2D8] shadow-xl max-w-xl w-full max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-[#E7E2D8]">
+        <div>
+          <p id="detail-brand" class="text-[11px] font-semibold uppercase tracking-wider text-[#9A5B25]">Brand</p>
+          <h3 id="detail-title" class="text-base sm:text-lg font-semibold text-[#1C1917]">Item Details</h3>
+        </div>
+        <button id="btn-close-detail-modal" type="button" aria-label="Close detail modal" class="p-1.5 rounded-lg text-[#57534E] hover:bg-[#EFECE5]">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div id="detail-body" class="p-5 space-y-4">
+        <!-- Rendered dynamically -->
+      </div>
+    </div>
+  </div>
+
+  <!-- ADD / EDIT ITEM MODAL -->
+  <div id="item-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-[#E7E2D8] shadow-xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-[#E7E2D8]">
+        <h3 id="modal-title" class="text-base font-semibold text-[#1C1917]">Add Clothing Item</h3>
+        <button id="btn-close-modal" type="button" aria-label="Close modal" class="p-1.5 rounded-lg text-[#57534E] hover:bg-[#EFECE5]">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <form id="item-form" class="p-5 space-y-4">
+        <input type="hidden" id="field-id" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div class="sm:col-span-2">
+            <label for="field-name" class="block text-xs font-medium text-[#57534E] mb-1">Item Name *</label>
+            <input id="field-name" type="text" required placeholder="e.g., Charcoal Flannel Trousers" class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/30" />
+          </div>
+          <div>
+            <label for="field-brand" class="block text-xs font-medium text-[#57534E] mb-1">Brand *</label>
+            <input id="field-brand" type="text" required placeholder="e.g., Maker or Tailor" class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/30" />
+          </div>
+          <div>
+            <label for="field-category" class="block text-xs font-medium text-[#57534E] mb-1">Category</label>
+            <select id="field-category" class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg bg-white">
+              <option value="Trousers">Trousers</option>
+              <option value="Shirts">Shirts</option>
+              <option value="Footwear">Footwear</option>
+              <option value="Outerwear">Outerwear</option>
+              <option value="Knitwear">Knitwear</option>
+              <option value="Tailoring">Tailoring</option>
+              <option value="Accessories">Accessories</option>
+            </select>
+          </div>
+          <div>
+            <label for="field-size" class="block text-xs font-medium text-[#57534E] mb-1">Size / Fit</label>
+            <input id="field-size" type="text" placeholder="e.g., 32 Regular or UK 9E" class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg" />
+          </div>
+          <div>
+            <label for="field-color" class="block text-xs font-medium text-[#57534E] mb-1">Color / Material</label>
+            <input id="field-color" type="text" placeholder="e.g., Dark Brown Pebble Grain" class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg" />
+          </div>
+          <div>
+            <label for="field-status" class="block text-xs font-medium text-[#57534E] mb-1">Status</label>
+            <select id="field-status" class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg bg-white">
+              <option value="Owned">Owned</option>
+              <option value="In Transit">In Transit</option>
+              <option value="Watchlist">Watchlist</option>
+            </select>
+          </div>
+          <div>
+            <label for="field-season" class="block text-xs font-medium text-[#57534E] mb-1">Season</label>
+            <select id="field-season" class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg bg-white">
+              <option value="All-Season">All-Season</option>
+              <option value="Fall / Winter">Fall / Winter</option>
+              <option value="Spring / Summer">Spring / Summer</option>
+            </select>
+          </div>
+          <div>
+            <label for="field-price" class="block text-xs font-medium text-[#57534E] mb-1">Price Paid (Optional)</label>
+            <input id="field-price" type="number" step="0.01" min="0" placeholder="0.00" class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg" />
+          </div>
+          <div>
+            <label for="field-currency" class="block text-xs font-medium text-[#57534E] mb-1">Currency</label>
+            <select id="field-currency" class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg bg-white">
+              <option value="USD">USD ($)</option>
+              <option value="GBP">GBP (£)</option>
+              <option value="EUR">EUR (€)</option>
+            </select>
+          </div>
+
+          <!-- Optional Order, Shipping & Retail Details -->
+          <div class="sm:col-span-2">
+            <details id="order-details-disclosure" class="rounded-xl border border-[#E7E2D8] bg-[#FAF9F6] p-3">
+              <summary class="cursor-pointer text-xs font-semibold text-[#1C1917] flex items-center justify-between">
+                <span>Order, Shipping &amp; Retail Discount Details (Optional)</span>
+                <span class="text-[11px] font-normal text-[#57534E]">Carrier tracking, duties &amp; retail MSRP</span>
+              </summary>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 mt-2.5 border-t border-[#E7E2D8]">
+                <div>
+                  <label for="field-retail-price" class="block text-xs font-medium text-[#57534E] mb-1">Original Retail Price</label>
+                  <input id="field-retail-price" type="number" step="0.01" min="0" placeholder="0.00" class="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DFD9CE] rounded-lg" />
+                </div>
+                <div>
+                  <label for="field-shipping-cost" class="block text-xs font-medium text-[#57534E] mb-1">Shipping Cost</label>
+                  <input id="field-shipping-cost" type="number" step="0.01" min="0" placeholder="0.00" class="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DFD9CE] rounded-lg" />
+                </div>
+                <div>
+                  <label for="field-duty-usd" class="block text-xs font-medium text-[#57534E] mb-1">Customs / Duty (USD $)</label>
+                  <input id="field-duty-usd" type="number" step="0.01" min="0" placeholder="0.00" class="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DFD9CE] rounded-lg" />
+                </div>
+                <div>
+                  <label for="field-order-ref" class="block text-xs font-medium text-[#57534E] mb-1">Order Reference #</label>
+                  <input id="field-order-ref" type="text" placeholder="e.g., Order #1042" class="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DFD9CE] rounded-lg" />
+                </div>
+                <div>
+                  <label for="field-order-date" class="block text-xs font-medium text-[#57534E] mb-1">Order Date</label>
+                  <input id="field-order-date" type="date" class="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DFD9CE] rounded-lg" />
+                </div>
+                <div>
+                  <label for="field-carrier" class="block text-xs font-medium text-[#57534E] mb-1">Carrier</label>
+                  <input id="field-carrier" type="text" placeholder="e.g., UPS, DHL Express, FedEx, USPS" class="w-full px-2.5 py-1.5 text-xs bg-white border border-[#DFD9CE] rounded-lg" />
+                </div>
+                <div class="sm:col-span-2">
+                  <label for="field-tracking" class="block text-xs font-medium text-[#57534E] mb-1">Tracking Number</label>
+                  <input id="field-tracking" type="text" placeholder="Carrier tracking ID" class="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-[#DFD9CE] rounded-lg" />
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <div class="sm:col-span-2">
+            <label for="field-photo" class="block text-xs font-medium text-[#57534E] mb-1">Item Photo (Saved locally on your Mac)</label>
+            <div class="flex items-center gap-3">
+              <input id="field-photo" type="file" accept="image/*" class="block w-full text-xs text-[#57534E] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-[#EFECE5] file:text-[#1C1917] hover:file:bg-[#E4DFD4]" />
+              <button id="btn-clear-photo" type="button" class="hidden shrink-0 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 rounded-lg hover:bg-red-100">Remove Photo</button>
+            </div>
+            <div id="field-photo-preview-wrap" class="hidden mt-2 relative w-28 aspect-[4/3] rounded-lg overflow-hidden border border-[#E7E2D8] bg-[#FAF9F6]">
+              <img id="field-photo-preview" src="" alt="Preview" class="w-full h-full object-cover" />
+            </div>
+          </div>
+          <div class="sm:col-span-2">
+            <label for="field-notes" class="block text-xs font-medium text-[#57534E] mb-1">Notes</label>
+            <textarea id="field-notes" rows="2" placeholder="Care notes, tailoring specs, or provenance..." class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg"></textarea>
+          </div>
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#EFECE5]">
+          <button id="btn-cancel-modal" type="button" class="px-4 py-2 text-sm font-medium text-[#57534E] hover:bg-[#EFECE5] rounded-lg transition">Cancel</button>
+          <button type="submit" class="px-4 py-2 text-sm font-medium bg-[#9A5B25] text-white rounded-lg hover:bg-[#824B1D] transition">Save Item</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- SIZING MODAL -->
+  <div id="size-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-[#E7E2D8] shadow-xl max-w-md w-full">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-[#E7E2D8]">
+        <h3 id="size-modal-title" class="text-base font-semibold text-[#1C1917]">Edit Measurement</h3>
+        <button id="btn-close-size-modal" type="button" aria-label="Close sizing modal" class="p-1.5 rounded-lg text-[#57534E] hover:bg-[#EFECE5]">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <form id="size-form" class="p-5 space-y-3.5">
+        <input type="hidden" id="size-field-id" />
+        <div>
+          <label for="size-field-label" class="block text-xs font-medium text-[#57534E] mb-1">Garment / Fit Category *</label>
+          <input id="size-field-label" type="text" required placeholder="e.g., Sport Coat / Suit" class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg" />
+        </div>
+        <div>
+          <label for="size-field-value" class="block text-xs font-medium text-[#57534E] mb-1">Size / Measurement *</label>
+          <input id="size-field-value" type="text" required placeholder="e.g., 38R Contemporary" class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg" />
+        </div>
+        <div>
+          <label for="size-field-note" class="block text-xs font-medium text-[#57534E] mb-1">Brand / Fit Notes</label>
+          <input id="size-field-note" type="text" placeholder="e.g., Soft shoulder, 30.5 in length" class="w-full px-3 py-2 text-sm border border-[#DFD9CE] rounded-lg" />
+        </div>
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-[#EFECE5]">
+          <button id="btn-delete-size" type="button" class="hidden px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 rounded-lg">Delete</button>
+          <div class="flex items-center gap-2 ml-auto">
+            <button id="btn-cancel-size-modal" type="button" class="px-4 py-2 text-sm font-medium text-[#57534E] hover:bg-[#EFECE5] rounded-lg">Cancel</button>
+            <button type="submit" class="px-4 py-2 text-sm font-medium bg-[#1C1917] text-white rounded-lg hover:bg-[#292524]">Save</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- IMPORT / EXPORT / VAULT MODAL -->
+  <div id="io-modal" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-[#E7E2D8] shadow-xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-[#E7E2D8]">
+        <h3 class="text-base font-semibold text-[#1C1917]">Local Vault, Backup &amp; Import</h3>
+        <button id="btn-close-io-modal" type="button" aria-label="Close import export modal" class="p-1.5 rounded-lg text-[#57534E] hover:bg-[#EFECE5]">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-5 space-y-4">
+        <!-- Local Vault Path Box -->
+        <div class="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E7E2D8] space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-[#1C1917] inline-flex items-center gap-1.5">
+              <i data-lucide="hard-drive" class="w-3.5 h-3.5 text-[#9A5B25]"></i>
+              <span>Active Local Storage</span>
+            </span>
+            <button id="btn-reveal-vault" type="button" class="hidden inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-white border border-[#DFD9CE] rounded-md text-[#1C1917] hover:bg-[#EFECE5] transition">
+              <i data-lucide="folder" class="w-3 h-3"></i>
+              <span>Show in Finder</span>
+            </button>
+          </div>
+          <p id="vault-path-display" class="text-[11px] font-mono text-[#57534E] break-all">Loading vault path...</p>
+        </div>
+
+        <!-- Backup & Import File Actions -->
+        <div class="space-y-2">
+          <p class="text-xs font-semibold text-[#1C1917]">Backup &amp; Restore</p>
+          <div class="flex flex-wrap gap-2">
+            <button id="btn-export-json" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#1C1917] text-white rounded-lg hover:bg-[#292524] transition">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              <span>Export Full Backup (.json)</span>
+            </button>
+            <button id="btn-export-csv" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162C49] transition">
+              <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+              <span>Export Spreadsheet (.csv)</span>
+            </button>
+            <button id="btn-import-file" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#9A5B25] text-white rounded-lg hover:bg-[#824B1D] transition">
+              <i data-lucide="folder-open" class="w-3.5 h-3.5"></i>
+              <span>Import File (.json / .csv)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Paste Quick Import -->
+        <div class="border-t border-[#EFECE5] pt-4 space-y-2">
+          <label for="import-json-text" class="block text-xs font-medium text-[#57534E]">Or Paste JSON / CSV Rows (name,brand,category,size,color,status,price)</label>
+          <textarea id="import-json-text" rows="4" placeholder='[{"name":"Navy Merino Crewneck","brand":"Atelier Knitwear","category":"Knitwear","size":"M","color":"Navy","status":"Owned","price":95}]' class="w-full px-3 py-2 text-xs font-mono border border-[#DFD9CE] rounded-lg bg-[#FAF9F6]"></textarea>
+          <div class="flex justify-end">
+            <button id="btn-run-import" type="button" class="px-4 py-2 text-xs font-medium bg-[#1C1917] text-white rounded-lg hover:bg-[#292524] transition">Import Pasted Data</button>
+          </div>
+        </div>
+
+        <!-- Demo & Reset Controls -->
+        <div class="border-t border-[#EFECE5] pt-4 flex flex-wrap items-center justify-between gap-2">
+          <button id="btn-load-demo" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#FAF9F6] border border-[#DFD9CE] text-[#1C1917] rounded-lg hover:bg-[#EFECE5] transition">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#9A5B25]"></i>
+            <span>Load Sample Demo Closet</span>
+          </button>
+          <button id="btn-clear-wardrobe" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 transition">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Clear Entire Wardrobe</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
