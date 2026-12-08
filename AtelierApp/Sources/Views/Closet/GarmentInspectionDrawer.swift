@@ -11,8 +11,12 @@ public struct GarmentInspectionDrawer: View {
     public let morphNamespace: Namespace.ID
 
     @Environment(\.atelierPalette) private var palette
+    @ObservedObject private var photogrammetry = PhotogrammetryReconstructionCoordinator.shared
     @State private var highResImage: NSImage? = nil
     @State private var isPhotoImporterPresented: Bool = false
+    @State private var isSigningProvenance: Bool = false
+    @State private var provenanceErrorMessage: String? = nil
+    @State private var isMerkleLeavesExpanded: Bool = false
 
     public init(store: AtelierStore, item: ItemRecord, morphNamespace: Namespace.ID) {
         self.store = store
@@ -47,9 +51,11 @@ public struct GarmentInspectionDrawer: View {
 
                         telemetryGrid
                         oklchAndTextileSection
+                        heritageTurntableSection
                         ChronoPatinaSectionView(item: item, store: store)
                         TactileCareRitualView(item: item, store: store)
                         financialBreakdownSection
+                        cryptographicProvenanceSection
 
                         if hasProvenanceOrNotes {
                             provenanceAndNotesSection
@@ -192,6 +198,31 @@ public struct GarmentInspectionDrawer: View {
 
             HStack(spacing: 6) {
                 Button {
+                    TearOffPanelController.shared.toggleOpticalLoupe(store: store, for: item)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus.magnifyingglass")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(palette.accentLeather)
+                        Text("Loupe (Space)")
+                            .font(AtelierTypography.microBadge)
+                            .foregroundStyle(palette.inkPrimary)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(palette.surfaceElevated.opacity(0.94))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(palette.borderStrong, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Open 2.5×–4.0× Floating Optical Weave & Stitching Loupe (Spacebar)")
+
+                Button {
                     ContinuityCameraCoordinator.shared.presentCaptureMenu(
                         title: "Continuity Camera — \(item.name)"
                     ) { payload in
@@ -211,11 +242,11 @@ public struct GarmentInspectionDrawer: View {
                         Image(systemName: "iphone.rear.camera")
                             .font(.system(size: 11))
                             .foregroundStyle(palette.accentNavy)
-                        Text("Continuity Camera")
+                        Text("Continuity")
                             .font(AtelierTypography.microBadge)
                             .foregroundStyle(palette.inkPrimary)
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 6)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -239,7 +270,7 @@ public struct GarmentInspectionDrawer: View {
                             .font(AtelierTypography.microBadge)
                             .foregroundStyle(palette.inkPrimary)
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 6)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -481,6 +512,364 @@ public struct GarmentInspectionDrawer: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 10).fill(palette.surfaceInset))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderHairline, lineWidth: 1))
+        }
+    }
+
+    // MARK: - Phase 4.3: Cryptographic BLAKE3 Merkle Provenance & Touch ID Ed25519 Verification Card
+
+    private var cryptographicProvenanceSection: some View {
+        let proof = store.liveItemProvenanceProof(for: item.id)
+        let isVerified = proof?.verified == true
+        let leafCount = proof?.leafHashes.count ?? 0
+        let rootHex = proof?.merkleRootBlake3 ?? "unavailable"
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("CRYPTOGRAPHIC PROVENANCE & MERKLE PROOF")
+                    .font(AtelierTypography.sectionEyebrow)
+                    .tracking(0.6)
+                    .foregroundStyle(palette.inkSecondary)
+
+                Spacer()
+
+                HStack(spacing: 4) {
+                    Image(systemName: isVerified ? "checkmark.seal.fill" : "lock.shield")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(isVerified ? "Ed25519 Verified" : "\(leafCount) Merkle Lea\(leafCount == 1 ? "f" : "ves")")
+                        .font(AtelierTypography.microBadge)
+                }
+                .foregroundStyle(isVerified ? palette.statusEmerald : palette.accentNavy)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule().fill((isVerified ? palette.statusEmerald : palette.accentNavy).opacity(0.14))
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text("BLAKE3 Merkle Root")
+                            .font(AtelierTypography.microBadge)
+                            .foregroundStyle(palette.inkSecondary)
+                        Spacer()
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(rootHex, forType: .string)
+                            store.presentToast("Copied BLAKE3 Merkle root")
+                        } label: {
+                            Label("Copy Root", systemImage: "doc.on.doc")
+                                .font(AtelierTypography.microBadge)
+                                .foregroundStyle(palette.accentNavy)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Text(rootHex)
+                        .font(AtelierTypography.monoSmall)
+                        .foregroundStyle(palette.inkPrimary)
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(palette.surfaceElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.borderHairline, lineWidth: 1))
+                }
+
+                if let proof, !proof.leafHashes.isEmpty {
+                    DisclosureGroup(isExpanded: $isMerkleLeavesExpanded) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(proof.leafHashes.enumerated()), id: \.offset) { idx, leaf in
+                                HStack(spacing: 6) {
+                                    Text("#\(idx + 1)")
+                                        .font(AtelierTypography.monoSmall)
+                                        .foregroundStyle(palette.inkTertiary)
+                                        .frame(width: 24, alignment: .leading)
+                                    Text(leaf)
+                                        .font(AtelierTypography.monoSmall)
+                                        .foregroundStyle(palette.inkSecondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                        }
+                        .padding(.top, 4)
+                    } label: {
+                        Text("Inspect \(proof.leafHashes.count) Content-Addressed Merkle Lea\(proof.leafHashes.count == 1 ? "f" : "ves")")
+                            .font(AtelierTypography.captionMedium)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                }
+
+                if let pubKey = proof?.signerPublicKeyHex, !pubKey.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Image(systemName: isVerified ? "checkmark.shield.fill" : "signature")
+                                .font(.system(size: 11))
+                                .foregroundStyle(isVerified ? palette.statusEmerald : palette.accentLeather)
+                            Text(isVerified ? "Touch ID Ed25519 Signature Verified (32-Byte Root)" : "Ed25519 Provenance Signature Attached")
+                                .font(AtelierTypography.microBadge)
+                                .foregroundStyle(isVerified ? palette.statusEmerald : palette.inkPrimary)
+                            Spacer()
+                            if let signedMs = proof?.signedAtMs {
+                                Text(AtelierStore.formattedTodayLabel(from: signedMs))
+                                    .font(AtelierTypography.monoSmall)
+                                    .foregroundStyle(palette.inkTertiary)
+                            }
+                        }
+
+                        Text("PubKey: \(pubKey.prefix(16))…\(pubKey.suffix(12))")
+                            .font(AtelierTypography.monoSmall)
+                            .foregroundStyle(palette.inkSecondary)
+                            .textSelection(.enabled)
+
+                        if let sig = proof?.signatureEd25519Hex, !sig.isEmpty {
+                            Text("Sig: \(sig.prefix(20))…\(sig.suffix(12))")
+                                .font(AtelierTypography.monoSmall)
+                                .foregroundStyle(palette.inkTertiary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill((isVerified ? palette.statusEmerald : palette.accentLeather).opacity(0.10))
+                    )
+                }
+
+                if let err = provenanceErrorMessage {
+                    Text(err)
+                        .font(AtelierTypography.microBadge)
+                        .foregroundStyle(palette.dangerCrimson)
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        runTouchIdProvenanceSigning()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isSigningProvenance {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "touchid")
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            Text(isVerified ? "Re-Sign & Verify with Touch ID" : "Sign & Verify with Touch ID")
+                                .font(AtelierTypography.captionMedium)
+                        }
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isVerified ? palette.statusEmerald : palette.accentNavy)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSigningProvenance || proof == nil)
+
+                    Spacer()
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 10).fill(palette.surfaceInset))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(isVerified ? palette.statusEmerald.opacity(0.45) : palette.borderHairline, lineWidth: 1)
+            )
+        }
+    }
+
+    private func runTouchIdProvenanceSigning() {
+        isSigningProvenance = true
+        provenanceErrorMessage = nil
+        let targetItem = item
+
+        Task { @MainActor in
+            do {
+                _ = try await store.signAndVerifyItemProvenanceWithTouchId(for: targetItem)
+                isSigningProvenance = false
+            } catch let enclaveErr as TouchIdProvenanceError {
+                isSigningProvenance = false
+                if case .cancelledByUser = enclaveErr {
+                    return
+                }
+                provenanceErrorMessage = enclaveErr.localizedDescription
+            } catch {
+                isSigningProvenance = false
+                provenanceErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - 3D Heritage Turntable & RealityKit Object Capture
+
+    private var heritageTurntableSection: some View {
+        let resolvedModelURL = item.turntable3DAsset.flatMap { store.resolveTurntable3DModelURL(for: $0) }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("3D HERITAGE TURNTABLE & PHOTOGRAMMETRY")
+                    .font(AtelierTypography.sectionEyebrow)
+                    .tracking(0.6)
+                    .foregroundStyle(palette.inkSecondary)
+
+                Spacer()
+
+                if photogrammetry.isSupportedOnHost {
+                    Text("Object Capture Ready")
+                        .font(AtelierTypography.microBadge)
+                        .foregroundStyle(palette.statusEmerald)
+                }
+            }
+
+            if let modelURL = resolvedModelURL {
+                HeritageTurntable3DView(
+                    modelURL: modelURL,
+                    garmentTitle: item.name,
+                    initialPreset: .goldenHour
+                )
+                .frame(height: 285)
+
+                HStack(spacing: 8) {
+                    Button {
+                        pickDirect3DModelFile()
+                    } label: {
+                        Label("Replace .usdz Model…", systemImage: "cube")
+                            .font(AtelierTypography.microBadge)
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(palette.surfaceInset))
+                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.borderStrong, lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        pickOrbitCaptureFolder()
+                    } label: {
+                        Label("Rebuild from Orbit Photos…", systemImage: "camera.metering.multispot")
+                            .font(AtelierTypography.microBadge)
+                            .foregroundStyle(palette.accentNavy)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(palette.surfaceInset))
+                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.borderStrong, lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(photogrammetry.isReconstructing)
+
+                    Spacer()
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(palette.accentNavy.opacity(0.12))
+                                .frame(width: 38, height: 38)
+                            Image(systemName: "cube.transparent.fill")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(palette.accentNavy)
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Interactive 360° Showroom Turntable")
+                                .font(AtelierTypography.bodySemibold)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("Import a .usdz/.obj model or reconstruct from 30–60 orbit photos under Daylight, Golden Hour, or Evening Tungsten lighting.")
+                                .font(AtelierTypography.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    if photogrammetry.isReconstructing {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack {
+                                Text(photogrammetry.statusMessage)
+                                    .font(AtelierTypography.captionMedium)
+                                    .foregroundStyle(palette.inkPrimary)
+                                Spacer()
+                                Text(String(format: "%.0f%%", min(max(photogrammetry.progress, 0), 1) * 100))
+                                    .font(AtelierTypography.monoSmall)
+                                    .foregroundStyle(palette.accentNavy)
+                            }
+                            ProgressView(value: min(max(photogrammetry.progress, 0.0), 1.0))
+                                .tint(palette.accentNavy)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        Button {
+                            pickDirect3DModelFile()
+                        } label: {
+                            Label("Import .usdz / 3D Model…", systemImage: "cube.fill")
+                                .font(AtelierTypography.captionMedium)
+                                .foregroundStyle(palette.inkPrimary)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6.5)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(palette.surfaceElevated))
+                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.borderStrong, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(photogrammetry.isReconstructing)
+
+                        Button {
+                            pickOrbitCaptureFolder()
+                        } label: {
+                            Label("Reconstruct Orbit Folder…", systemImage: "view.3d")
+                                .font(AtelierTypography.captionMedium)
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6.5)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(palette.accentNavy))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(photogrammetry.isReconstructing)
+                    }
+                }
+                .padding(13)
+                .background(RoundedRectangle(cornerRadius: 10).fill(palette.surfaceInset))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderHairline, lineWidth: 1))
+            }
+        }
+    }
+
+    private func pickDirect3DModelFile() {
+        let panel = NSOpenPanel()
+        panel.title = "Import 3D Heritage Turntable Asset (.usdz, .obj, .scn)"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        var allowed: [UTType] = [.usdz, .sceneKitScene]
+        if let objType = UTType(filenameExtension: "obj") { allowed.append(objType) }
+        if let daeType = UTType(filenameExtension: "dae") { allowed.append(daeType) }
+        panel.allowedContentTypes = allowed
+        if panel.runModal() == .OK, let url = panel.url {
+            if url.pathExtension.lowercased() == "usdz" {
+                store.attachTurntable3DModel(to: item.id, usdzFileURL: url)
+            } else {
+                Task { @MainActor in
+                    await store.reconstructAndAttachTurntable3D(to: item.id, inputURL: url)
+                }
+            }
+        }
+    }
+
+    private func pickOrbitCaptureFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Select Orbit Capture Folder (30–60 Photos) or Turntable Video (.mov)"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            Task { @MainActor in
+                await store.reconstructAndAttachTurntable3D(to: item.id, inputURL: url)
+            }
         }
     }
 

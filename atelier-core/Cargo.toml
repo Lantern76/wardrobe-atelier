@@ -19,7 +19,7 @@ lancedb = { version = "0.42.1", default-features = false }
 arrow-array = { version = "59.2.0", default-features = false }
 arrow-schema = { version = "59.2.0", default-features = false }
 futures = "0.3"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "fs", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "fs", "time", "net", "io-util"] }
 blake3 = { version = "1.8", features = ["rayon"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 ravif = { version = "0.13", default-features = false, features = ["threading"] }
@@ -28,10 +28,18 @@ rayon = "1.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 base64 = "0.22"
+hex = "0.4"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.11", features = ["v4", "serde"] }
 libc = "0.2"
 thiserror = "2.0"
+loro = "1.20.0"
+iroh = { version = "1.6.0", default-features = false, features = ["tls-ring"] }
+mdns-sd = { version = "0.22.1", default-features = false }
+chacha20poly1305 = "0.11.0"
+ed25519-dalek = "3.0.0"
+typst = "0.15.1"
+typst-pdf = "0.15.1"
 
 [dev-dependencies]
 tempfile = "3.14"

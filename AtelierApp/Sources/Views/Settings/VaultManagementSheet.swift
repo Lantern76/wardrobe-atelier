@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 public enum VaultSettingsTab: String, CaseIterable, Identifiable {
     case vaultAndBackups = "vault"
+    case syncAndDossier = "sync"
     case intelligence = "intelligence"
 
     public var id: String { rawValue }
@@ -11,6 +12,7 @@ public enum VaultSettingsTab: String, CaseIterable, Identifiable {
     public var title: String {
         switch self {
         case .vaultAndBackups: return "Vault & Backups"
+        case .syncAndDossier: return "P2P Sync & Dossier"
         case .intelligence: return "On-Device Intelligence"
         }
     }
@@ -18,6 +20,7 @@ public enum VaultSettingsTab: String, CaseIterable, Identifiable {
     public var sfSymbol: String {
         switch self {
         case .vaultAndBackups: return "externaldrive.badge.checkmark"
+        case .syncAndDossier: return "qrcode.viewfinder"
         case .intelligence: return "cpu"
         }
     }
@@ -50,10 +53,15 @@ public struct VaultManagementSheet: View {
                 VStack(alignment: .leading, spacing: 20) {
                     if !isEmbeddedInSettingsScene && selectedTab == .intelligence {
                         IntelligenceSettingsView()
+                    } else if !isEmbeddedInSettingsScene && selectedTab == .syncAndDossier {
+                        SyncAndProvenanceSettingsView(store: store)
                     } else {
                         appearanceThemeSection
                         localVaultAndSnapshotsSection
                         exportBackupsSection
+                        if !isEmbeddedInSettingsScene {
+                            SyncAndProvenanceSettingsView(store: store)
+                        }
                         importAndPasteSection
                         demoAndDangerZoneSection
                     }
@@ -93,7 +101,7 @@ public struct VaultManagementSheet: View {
         .background(palette.surfaceElevated)
         .fileImporter(
             isPresented: $isImportFilePickerPresented,
-            allowedContentTypes: [.json, .commaSeparatedText, .plainText],
+            allowedContentTypes: Self.supportedImportContentTypes,
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
@@ -276,23 +284,46 @@ public struct VaultManagementSheet: View {
 
     private var exportBackupsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("EXPORT PORTABLE BACKUPS")
+            Text("EXPORT PORTABLE BACKUPS & SIGNED DOSSIER")
                 .font(AtelierTypography.sectionEyebrow)
                 .tracking(0.6)
                 .foregroundStyle(palette.inkSecondary)
 
             HStack(spacing: 10) {
                 Button {
-                    runJsonBackupSavePanel()
+                    runJsonBackupSavePanel(useAtelierExtension: true)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "shippingbox.and.arrow.backward.fill")
+                            .foregroundStyle(palette.accentLeather)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Export Archive (.atelier)")
+                                .font(AtelierTypography.bodySemibold)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("QuickLook-enabled full vault backup")
+                                .font(AtelierTypography.microBadge)
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderStrong, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    runJsonBackupSavePanel(useAtelierExtension: false)
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "arrow.down.doc.fill")
                             .foregroundStyle(palette.accentLeather)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("Export Full Backup (.json)")
+                            Text("Export Backup (.json)")
                                 .font(AtelierTypography.bodySemibold)
                                 .foregroundStyle(palette.inkPrimary)
-                            Text("Items, sizing profiles, outfits & provenance")
+                            Text("Portable JSON items, sizes & outfits")
                                 .font(AtelierTypography.microBadge)
                                 .foregroundStyle(palette.inkSecondary)
                         }
@@ -312,10 +343,10 @@ public struct VaultManagementSheet: View {
                         Image(systemName: "tablecells")
                             .foregroundStyle(palette.accentNavy)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("Export Spreadsheet (.csv)")
+                            Text("Spreadsheet (.csv)")
                                 .font(AtelierTypography.bodySemibold)
                                 .foregroundStyle(palette.inkPrimary)
-                            Text("RFC-4180 table for Numbers / Excel")
+                            Text("RFC-4180 Numbers / Excel")
                                 .font(AtelierTypography.microBadge)
                                 .foregroundStyle(palette.inkSecondary)
                         }
@@ -428,11 +459,18 @@ public struct VaultManagementSheet: View {
 
     // MARK: - Native AppKit Save Panels
 
-    private func runJsonBackupSavePanel() {
+    private func runJsonBackupSavePanel(useAtelierExtension: Bool = false) {
         let panel = NSSavePanel()
-        panel.title = "Export Wardrobe Atelier JSON Backup"
-        panel.nameFieldStringValue = "wardrobe_atelier_backup_\(Self.isoDateStamp()).json"
-        panel.allowedContentTypes = [.json]
+        panel.title = useAtelierExtension
+            ? "Export Wardrobe Atelier Archive (.atelier)"
+            : "Export Wardrobe Atelier JSON Backup"
+        let ext = useAtelierExtension ? "atelier" : "json"
+        panel.nameFieldStringValue = "wardrobe_atelier_backup_\(Self.isoDateStamp()).\(ext)"
+        if useAtelierExtension, let atelierType = UTType("com.wardrobeatelier.backup") ?? UTType(filenameExtension: "atelier") {
+            panel.allowedContentTypes = [atelierType, .json]
+        } else {
+            panel.allowedContentTypes = [.json]
+        }
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url {
             store.exportJsonBackup(to: url)
@@ -453,6 +491,16 @@ public struct VaultManagementSheet: View {
                 store.presentToast("CSV export failed: \(error.localizedDescription)")
             }
         }
+    }
+
+    private static var supportedImportContentTypes: [UTType] {
+        var types: [UTType] = [.json, .commaSeparatedText, .plainText]
+        if let atelierUTI = UTType("com.wardrobeatelier.backup") {
+            types.insert(atelierUTI, at: 0)
+        } else if let atelierExt = UTType(filenameExtension: "atelier") {
+            types.insert(atelierExt, at: 0)
+        }
+        return types
     }
 
     private static func isoDateStamp() -> String {

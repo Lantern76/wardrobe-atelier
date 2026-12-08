@@ -112,7 +112,7 @@ mkdir -p "$GENERATED_DIR"
 
 (
   cd "$REPO_ROOT/atelier-core"
-  cargo run -p uniffi-bindgen -- \
+  cargo run --release -p uniffi-bindgen -- \
     generate \
     --library "$DYLIB_PATH" \
     --language swift \

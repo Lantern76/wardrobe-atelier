@@ -37,9 +37,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "atelier-core -> atelier-core/target"
+          cache-all-crates: true
+          cache-targets: true
 
-      - name: Run atelier-core Rust unit & integration tests
-        run: cargo test --manifest-path atelier-core/Cargo.toml
+      - name: Run atelier-core Rust unit & integration tests (--release shared target cache)
+        run: |
+          HOST_TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
+          cargo test --manifest-path atelier-core/Cargo.toml --release --target "$HOST_TRIPLE"
 
       - name: Ensure XcodeGen is installed
         run: |
@@ -108,6 +112,7 @@ jobs:
             echo "| \`Wardrobe-Atelier-v2-macOS.dmg\` Size | **${DMG_MB} MB** (\`${DMG_BYTES}\` bytes) | <= 45 MB target / **50 MB hard fail** | PASS |"
             echo "| Bundled AI Weights (\`.safetensors\`/\`.gguf\`/\`.onnx\`/\`.mlx\`) | **${BUNDLED_WEIGHTS} files** | **0 files** | PASS |"
             echo "| Architectures | \`$(lipo -archs "$APP_DIR/Contents/MacOS/Wardrobe Atelier")\` | \`arm64 x86_64\` | PASS |"
+            echo "| QuickLook Extension (\`AtelierQuickLook.appex\`) | \`Contents/PlugIns/AtelierQuickLook.appex\` | Embedded & Signed | PASS |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Wardrobe Atelier v2.0 macOS release artifacts

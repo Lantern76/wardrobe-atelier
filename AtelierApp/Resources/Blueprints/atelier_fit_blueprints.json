@@ -1,0 +1,266 @@
+{
+  "schemaVersion": "2.0.0",
+  "engine": "AtelierChalkParametricVectorAndRiveBridge",
+  "archetypes": [
+    {
+      "id": "tailored_jacket",
+      "title": "Tailored Jacket",
+      "subtitle": "Single-breasted structured lounge coat · Savile Row chalk block",
+      "categoryKey": "tailoring",
+      "defaultSizeValue": "40R / EU 50",
+      "riveArtboardName": "TailoredJacketBlueprint",
+      "riveStateMachineName": "JacketFitStateMachine",
+      "dimensions": [
+        {
+          "key": "chestMm",
+          "label": "Chest Circumference",
+          "shortCode": "CHEST",
+          "riveInputName": "chest_mm",
+          "minMm": 880,
+          "maxMm": 1360,
+          "defaultMm": 1080,
+          "stepMm": 5,
+          "idealDeltaMinMm": -16,
+          "idealDeltaMaxMm": 24
+        },
+        {
+          "key": "shoulderMm",
+          "label": "Point-to-Point Shoulder",
+          "shortCode": "SHOULDER",
+          "riveInputName": "shoulder_mm",
+          "minMm": 400,
+          "maxMm": 545,
+          "defaultMm": 462,
+          "stepMm": 2,
+          "idealDeltaMinMm": -7,
+          "idealDeltaMaxMm": 9
+        },
+        {
+          "key": "waistMm",
+          "label": "Buttoning Waist Suppression",
+          "shortCode": "WAIST",
+          "riveInputName": "waist_mm",
+          "minMm": 780,
+          "maxMm": 1260,
+          "defaultMm": 975,
+          "stepMm": 5,
+          "idealDeltaMinMm": -15,
+          "idealDeltaMaxMm": 25
+        },
+        {
+          "key": "sleeveMm",
+          "label": "Crown-to-Cuff Sleeve",
+          "shortCode": "SLEEVE",
+          "riveInputName": "sleeve_mm",
+          "minMm": 560,
+          "maxMm": 710,
+          "defaultMm": 635,
+          "stepMm": 3,
+          "idealDeltaMinMm": -8,
+          "idealDeltaMaxMm": 10
+        },
+        {
+          "key": "lengthMm",
+          "label": "BOC Back Length",
+          "shortCode": "LENGTH",
+          "riveInputName": "length_mm",
+          "minMm": 680,
+          "maxMm": 850,
+          "defaultMm": 762,
+          "stepMm": 3,
+          "idealDeltaMinMm": -12,
+          "idealDeltaMaxMm": 15
+        }
+      ]
+    },
+    {
+      "id": "dress_shirt",
+      "title": "Dress Shirt",
+      "subtitle": "Jermyn Street split-yoke long-sleeve shirt · Barrel cuff block",
+      "categoryKey": "shirts",
+      "defaultSizeValue": "15.5 / 34",
+      "riveArtboardName": "DressShirtBlueprint",
+      "riveStateMachineName": "ShirtFitStateMachine",
+      "dimensions": [
+        {
+          "key": "chestMm",
+          "label": "Chest Circumference",
+          "shortCode": "CHEST",
+          "riveInputName": "chest_mm",
+          "minMm": 880,
+          "maxMm": 1360,
+          "defaultMm": 1080,
+          "stepMm": 5,
+          "idealDeltaMinMm": -15,
+          "idealDeltaMaxMm": 25
+        },
+        {
+          "key": "shoulderMm",
+          "label": "Split-Yoke Shoulder",
+          "shortCode": "SHOULDER",
+          "riveInputName": "shoulder_mm",
+          "minMm": 400,
+          "maxMm": 545,
+          "defaultMm": 465,
+          "stepMm": 2,
+          "idealDeltaMinMm": -8,
+          "idealDeltaMaxMm": 10
+        },
+        {
+          "key": "sleeveMm",
+          "label": "Center-Back to Cuff Sleeve",
+          "shortCode": "CB SLEEVE",
+          "riveInputName": "sleeve_mm",
+          "minMm": 760,
+          "maxMm": 950,
+          "defaultMm": 865,
+          "stepMm": 3,
+          "idealDeltaMinMm": -8,
+          "idealDeltaMaxMm": 12
+        },
+        {
+          "key": "lengthMm",
+          "label": "Collar-Seam to Tail Length",
+          "shortCode": "LENGTH",
+          "riveInputName": "length_mm",
+          "minMm": 700,
+          "maxMm": 870,
+          "defaultMm": 775,
+          "stepMm": 3,
+          "idealDeltaMinMm": -14,
+          "idealDeltaMaxMm": 18
+        }
+      ]
+    },
+    {
+      "id": "pleated_trouser",
+      "title": "Pleated Trouser",
+      "subtitle": "High-rise double-pleat tailored trouser · 1.75\" turn-up cuff",
+      "categoryKey": "trousers",
+      "defaultSizeValue": "34W × 31L",
+      "riveArtboardName": "PleatedTrouserBlueprint",
+      "riveStateMachineName": "TrouserFitStateMachine",
+      "dimensions": [
+        {
+          "key": "waistMm",
+          "label": "Waistband Circumference",
+          "shortCode": "WAIST",
+          "riveInputName": "waist_mm",
+          "minMm": 680,
+          "maxMm": 1160,
+          "defaultMm": 865,
+          "stepMm": 5,
+          "idealDeltaMinMm": -10,
+          "idealDeltaMaxMm": 15
+        },
+        {
+          "key": "riseMm",
+          "label": "Front Rise (Crotch to Top)",
+          "shortCode": "RISE",
+          "riveInputName": "rise_mm",
+          "minMm": 230,
+          "maxMm": 360,
+          "defaultMm": 295,
+          "stepMm": 2,
+          "idealDeltaMinMm": -10,
+          "idealDeltaMaxMm": 14
+        },
+        {
+          "key": "thighMm",
+          "label": "Full Thigh Circumference",
+          "shortCode": "THIGH",
+          "riveInputName": "thigh_mm",
+          "minMm": 500,
+          "maxMm": 760,
+          "defaultMm": 630,
+          "stepMm": 4,
+          "idealDeltaMinMm": -14,
+          "idealDeltaMaxMm": 22
+        },
+        {
+          "key": "inseamMm",
+          "label": "Inseam (Fork to Cuff)",
+          "shortCode": "INSEAM",
+          "riveInputName": "inseam_mm",
+          "minMm": 660,
+          "maxMm": 910,
+          "defaultMm": 787,
+          "stepMm": 3,
+          "idealDeltaMinMm": -8,
+          "idealDeltaMaxMm": 12
+        },
+        {
+          "key": "hemMm",
+          "label": "Flat Hem / Leg Opening",
+          "shortCode": "HEM",
+          "riveInputName": "hem_mm",
+          "minMm": 160,
+          "maxMm": 260,
+          "defaultMm": 205,
+          "stepMm": 2,
+          "idealDeltaMinMm": -8,
+          "idealDeltaMaxMm": 12
+        }
+      ]
+    },
+    {
+      "id": "welted_shoe_last",
+      "title": "Welted Shoe Last",
+      "subtitle": "Northampton Goodyear-welted Plan + Lateral Profile dual last study",
+      "categoryKey": "footwear",
+      "defaultSizeValue": "UK 8.5 E / US 9.5 D",
+      "riveArtboardName": "WeltedShoeLastDualBlueprint",
+      "riveStateMachineName": "ShoeLastStateMachine",
+      "dimensions": [
+        {
+          "key": "footLengthMm",
+          "label": "Anatomical Foot Length",
+          "shortCode": "FOOT LEN",
+          "riveInputName": "foot_length_mm",
+          "minMm": 230,
+          "maxMm": 318,
+          "defaultMm": 273,
+          "stepMm": 1,
+          "idealDeltaMinMm": -2,
+          "idealDeltaMaxMm": 4
+        },
+        {
+          "key": "ballGirthMm",
+          "label": "Forefoot / Metatarsal Ball Girth",
+          "shortCode": "BALL GIRTH",
+          "riveInputName": "ball_girth_mm",
+          "minMm": 212,
+          "maxMm": 288,
+          "defaultMm": 248,
+          "stepMm": 1,
+          "idealDeltaMinMm": -3,
+          "idealDeltaMaxMm": 5
+        },
+        {
+          "key": "instepGirthMm",
+          "label": "Instep / Vamp Cone Girth",
+          "shortCode": "INSTEP",
+          "riveInputName": "instep_girth_mm",
+          "minMm": 216,
+          "maxMm": 294,
+          "defaultMm": 252,
+          "stepMm": 1,
+          "idealDeltaMinMm": -3,
+          "idealDeltaMaxMm": 5
+        },
+        {
+          "key": "heelWidthMm",
+          "label": "Calcaneal Heel Seat Width",
+          "shortCode": "HEEL SEAT",
+          "riveInputName": "heel_width_mm",
+          "minMm": 54,
+          "maxMm": 82,
+          "defaultMm": 66,
+          "stepMm": 1,
+          "idealDeltaMinMm": -2,
+          "idealDeltaMaxMm": 3
+        }
+      ]
+    }
+  ]
+}

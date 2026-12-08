@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import CoreSpotlight
 
 @main
 public struct WardrobeAtelierApp: App {
@@ -16,6 +17,9 @@ public struct WardrobeAtelierApp: App {
                 .frame(minWidth: 1020, minHeight: 680)
                 .onOpenURL { url in
                     store.handleIncomingURL(url)
+                }
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    store.handleSpotlightUserActivity(activity)
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -38,6 +42,12 @@ public struct WardrobeAtelierApp: App {
                 .keyboardShortcut("c", modifiers: [.command, .shift])
 
                 Divider()
+
+                Button("Export Touch ID Signed Insurance Dossier (PDF/A)…") {
+                    Task { @MainActor in
+                        await store.exportTouchIdSignedInsuranceDossier(ownerDisplayName: "")
+                    }
+                }
 
                 Button("Vault, Backup & Intelligence…") {
                     store.isVaultSheetPresented = true
@@ -63,17 +73,31 @@ public struct WardrobeAtelierApp: App {
                 }
                 .keyboardShortcut("2", modifiers: [.command])
 
-                Button("Analytics & Chromatic Wheel") {
+                Button("Analytics & Style Constellation") {
                     store.activeSection = .analytics
                 }
                 .keyboardShortcut("3", modifiers: [.command])
 
-                Button("Sizing Profiles & Outfits") {
-                    store.activeSection = .sizingAndOutfits
+                Button("Spatial Lookbook Studio") {
+                    store.activeSection = .lookbook
                 }
                 .keyboardShortcut("4", modifiers: [.command])
 
+                Button("Anatomical Sizing & Heritage Lasts") {
+                    store.activeSection = .sizing
+                }
+                .keyboardShortcut("5", modifiers: [.command])
+
                 Divider()
+
+                Button("Pop Out Tailor's Sizing Quick-Card") {
+                    TearOffPanelController.shared.toggleSizingQuickCard(store: store)
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+
+                Button("Toggle Optical Weave & Stitching Loupe (Space)") {
+                    TearOffPanelController.shared.toggleOpticalLoupe(store: store)
+                }
 
                 Button("Toggle Closet Time Scrubber") {
                     store.setTimeScrubber(enabled: !store.isTimeScrubbing)
@@ -93,6 +117,12 @@ public struct WardrobeAtelierApp: App {
                 .keyboardShortcut(.escape, modifiers: [])
             }
         }
+
+        MenuBarExtra("Wardrobe Atelier", systemImage: "hanger") {
+            MenuBarAtelierView(store: store)
+                .preferredColorScheme(store.appearanceMode.preferredColorScheme)
+        }
+        .menuBarExtraStyle(.window)
 
         Settings {
             AtelierMacSettingsSceneView(store: store)

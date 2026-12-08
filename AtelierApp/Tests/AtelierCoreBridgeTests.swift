@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import XCTest
-@testable import AtelierApp
 #if canImport(AtelierCore)
 import AtelierCore
 #endif
@@ -335,18 +334,15 @@ final class AtelierCoreBridgeTests: XCTestCase {
             "PlusJakartaSans-Variable",
             "JetBrainsMono-Variable",
         ]
+        let testBundle = Bundle(for: AtelierCoreBridgeTests.self)
+        let candidateBundles = [testBundle, Bundle.main]
         for fontName in expectedFonts {
-            let urlInSubdir = Bundle.main.url(
-                forResource: fontName,
-                withExtension: "ttf",
-                subdirectory: "Fonts"
-            )
-            let urlAtRoot = Bundle.main.url(
-                forResource: fontName,
-                withExtension: "ttf"
-            )
+            let resolvedURL = candidateBundles.lazy.compactMap { bundle in
+                bundle.url(forResource: fontName, withExtension: "ttf", subdirectory: "Fonts")
+                    ?? bundle.url(forResource: fontName, withExtension: "ttf")
+            }.first
             XCTAssertNotNil(
-                urlInSubdir ?? urlAtRoot,
+                resolvedURL,
                 "Expected offline SIL OFL variable font \(fontName).ttf to be bundled in Contents/Resources/Fonts"
             )
         }

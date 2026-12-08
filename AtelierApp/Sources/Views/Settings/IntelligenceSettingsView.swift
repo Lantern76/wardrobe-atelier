@@ -27,12 +27,20 @@ public struct AtelierMacSettingsSceneView: View {
                 Label("On-Device Intelligence", systemImage: "cpu")
             }
 
+            ScrollView {
+                SyncAndProvenanceSettingsView(store: store)
+                    .padding(22)
+            }
+            .tabItem {
+                Label("P2P Sync & Dossier", systemImage: "qrcode.viewfinder")
+            }
+
             VaultManagementSheet(store: store, isEmbeddedInSettingsScene: true)
                 .tabItem {
                     Label("Vault & Backups", systemImage: "externaldrive.badge.checkmark")
                 }
         }
-        .frame(width: 680, height: 640)
+        .frame(width: 700, height: 660)
         .background(palette.surfaceElevated)
         .environment(\.atelierPalette, palette)
     }

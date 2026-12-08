@@ -2,6 +2,8 @@ import Foundation
 import SwiftUI
 import AppKit
 import ImageIO
+import CryptoKit
+import UniformTypeIdentifiers
 #if canImport(AtelierCore)
 import AtelierCore
 #endif
@@ -372,10 +374,15 @@ public extension ItemRecord {
     }
 
     var primaryMediaAsset: MediaAsset? {
-        if let cutout = media.first(where: { $0.role == .cutout || $0.cutoutHash != nil }) {
+        let rasterAssets = media.filter { $0.role == .primary || $0.role == .cutout || $0.role == .patina }
+        if let cutout = rasterAssets.first(where: { $0.role == .cutout || $0.cutoutHash != nil }) {
             return cutout
         }
-        return media.first(where: { $0.role == .primary }) ?? media.first
+        return rasterAssets.first(where: { $0.role == .primary }) ?? rasterAssets.first
+    }
+
+    var turntable3DAsset: MediaAsset? {
+        media.first(where: { $0.role == .turntable3D })
     }
 }
 
@@ -440,7 +447,11 @@ public enum AtelierSection: String, CaseIterable, Identifiable, Sendable {
     case closet = "closet"
     case shipments = "shipments"
     case analytics = "analytics"
-    case sizingAndOutfits = "sizing"
+    case lookbook = "lookbook"
+    case sizing = "sizing"
+
+    /// Backwards-compatible alias for callers referencing `.sizingAndOutfits`.
+    public static var sizingAndOutfits: AtelierSection { .sizing }
 
     public var id: String { rawValue }
 
@@ -449,7 +460,8 @@ public enum AtelierSection: String, CaseIterable, Identifiable, Sendable {
         case .closet: return "Overview & Closet"
         case .shipments: return "Shipments"
         case .analytics: return "Analytics"
-        case .sizingAndOutfits: return "Sizing & Outfits"
+        case .lookbook: return "Lookbook Studio"
+        case .sizing: return "Sizing & Lasts"
         }
     }
 
@@ -458,7 +470,8 @@ public enum AtelierSection: String, CaseIterable, Identifiable, Sendable {
         case .closet: return "⌘1"
         case .shipments: return "⌘2"
         case .analytics: return "⌘3"
-        case .sizingAndOutfits: return "⌘4"
+        case .lookbook: return "⌘4"
+        case .sizing: return "⌘5"
         }
     }
 
@@ -467,7 +480,8 @@ public enum AtelierSection: String, CaseIterable, Identifiable, Sendable {
         case .closet: return "square.grid.2x2"
         case .shipments: return "shippingbox"
         case .analytics: return "chart.pie"
-        case .sizingAndOutfits: return "ruler"
+        case .lookbook: return "rectangle.3.group.bubble"
+        case .sizing: return "ruler"
         }
     }
 }
@@ -590,6 +604,22 @@ public final class AtelierStore: ObservableObject {
     @Published public var isVaultSheetPresented: Bool = false
     @Published public var activeToast: AtelierToast? = nil
     @Published public var pendingContinuityPayload: ContinuityCapturePayload? = nil
+
+    // Phase 3 Semantic Vibe Search & Lookbook Ensemble Handoff
+    @Published public var isSemanticSearchMode: Bool = false
+    @Published public private(set) var semanticSearchResults: [ItemRecord] = []
+    @Published public private(set) var semanticSearchLatencyMs: Double? = nil
+    @Published public private(set) var isIndexingEmbeddings: Bool = false
+    @Published public var pendingLookbookEnsembleItemIds: [String] = []
+
+    // Phase 4 P2P Sync, Cryptographic Provenance & Insurance Dossier State
+    @Published public private(set) var syncStatus: SyncStatusSnapshot? = nil
+    @Published public private(set) var activePairingTicket: SyncPairingTicket? = nil
+    @Published public private(set) var isSyncSessionActive: Bool = false
+    @Published public private(set) var lastDossierExportReport: DossierExportResult? = nil
+    @Published public private(set) var isExportingDossier: Bool = false
+    @Published public private(set) var signedProvenanceProofs: [String: MerkleProvenanceProof] = [:]
+
     @Published public var appearanceMode: AtelierAppearanceMode {
         didSet {
             UserDefaults.standard.set(appearanceMode.rawValue, forKey: Self.appearanceDefaultsKey)
@@ -657,6 +687,9 @@ public final class AtelierStore: ObservableObject {
             }
 
             reloadAllVaultState()
+            Task { @MainActor [weak self] in
+                await self?.indexAllMissingEmbeddings()
+            }
         } catch {
             self.startupErrorMessage = error.localizedDescription
         }
@@ -669,9 +702,16 @@ public final class AtelierStore: ObservableObject {
             self.sizes = try engine.listSizes()
             self.outfits = try engine.listOutfits()
             self.analyticsSnapshot = try? engine.computeAnalytics(asOfTimestampMs: nil)
+            self.syncStatus = engine.getSyncStatus()
             if isTimeScrubbing {
                 self.scrubbedItems = (try? engine.scrubClosetAt(asOfTimestampMs: scrubTimestampMs)) ?? items
             }
+            CoreSpotlightIndexer.shared.synchronizeVaultItems(
+                self.items,
+                vaultRootURL: vaultRootURL,
+                engine: engine
+            )
+            TearOffPanelController.shared.syncInspectedItemIfVisible(store: self)
         } catch {
             presentToast("Vault read warning: \(error.localizedDescription)")
         }
@@ -690,6 +730,19 @@ public final class AtelierStore: ObservableObject {
 
     public var filteredClosetItems: [ItemRecord] {
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        // Semantic Vibe Search Mode: preserves LanceDB 768-D vector cosine similarity rank order
+        if isSemanticSearchMode && !trimmedQuery.isEmpty {
+            let source = semanticSearchResults
+            return source.filter { item in
+                if let category = selectedCategory, item.category != category { return false }
+                if let status = selectedStatus, item.status != status { return false }
+                if let season = selectedSeason, item.season != season { return false }
+                if favoritesOnly && !item.favorite { return false }
+                return true
+            }
+        }
+
         return displayedItemsSource
             .filter { item in
                 if let category = selectedCategory, item.category != category { return false }
@@ -704,6 +757,7 @@ public final class AtelierStore: ObservableObject {
                         item.sizeLabel,
                         item.material.colorName,
                         item.material.fabricType.displayLabel,
+                        item.material.fiberComposition ?? "",
                         item.shipment.orderRef,
                         item.shipment.tracking,
                         item.shipment.carrier,
@@ -1078,6 +1132,9 @@ public final class AtelierStore: ObservableObject {
             let saved = try engine.upsertItem(item: record)
             reloadAllVaultState()
             presentToast(isNew ? "Added \"\(saved.name)\" to wardrobe" : "Updated \"\(saved.name)\"")
+            Task { @MainActor [weak self] in
+                await self?.computeAndPersistEmbedding(for: saved)
+            }
         } catch {
             presentToast("Failed to save piece: \(error.localizedDescription)")
         }
@@ -1090,6 +1147,8 @@ public final class AtelierStore: ObservableObject {
             if inspectedItemId == id {
                 inspectedItemId = nil
             }
+            signedProvenanceProofs.removeValue(forKey: id)
+            CoreSpotlightIndexer.shared.removeItem(id: id)
             _ = try engine.deleteItem(itemId: id)
             reloadAllVaultState()
             presentToast("Removed \"\(removed.name)\"", undoTitle: "Undo") { [weak self] in
@@ -1194,10 +1253,11 @@ public final class AtelierStore: ObservableObject {
                 }
             }
             latestItem.updatedAtMs = Self.currentTimestampMs()
-            _ = try engine.upsertItem(item: latestItem)
+            let saved = try engine.upsertItem(item: latestItem)
             reloadAllVaultState()
             let suffix = result.primaryOklch != nil ? " with foreground cutout & OKLCH palette" : ""
             presentToast("Added photo\(suffix) to \"\(latestItem.name)\"")
+            await computeAndPersistEmbedding(for: saved)
         } catch {
             presentToast("Photo ingestion failed: \(error.localizedDescription)")
         }
@@ -1399,6 +1459,32 @@ public final class AtelierStore: ObservableObject {
         return try? engine.simulateWatchlistAcquisition(candidateItemId: itemId)
     }
 
+    public func listHeritageLasts() -> [LastGeometrySpec] {
+        if let engine = engine {
+            let lasts = engine.listHeritageLasts()
+            if !lasts.isEmpty {
+                return lasts
+            }
+        }
+        return heritageLasts
+    }
+
+    public func predictLastFit(
+        benchmarkLastId: String,
+        benchmarkSizeLabel: String,
+        targetLastId: String,
+        footLengthMm: Float? = nil,
+        ballGirthMm: Float? = nil
+    ) -> LastFitPrediction? {
+        predictHeritageLastFit(
+            benchmarkLastId: benchmarkLastId,
+            benchmarkSizeLabel: benchmarkSizeLabel,
+            targetLastId: targetLastId,
+            footLengthMm: footLengthMm,
+            ballGirthMm: ballGirthMm
+        )
+    }
+
     public func predictHeritageLastFit(
         benchmarkLastId: String,
         benchmarkSizeLabel: String,
@@ -1414,6 +1500,211 @@ public final class AtelierStore: ObservableObject {
             footLengthMm: footLengthMm,
             ballGirthMm: ballGirthMm
         )
+    }
+
+    // MARK: - Phase 3: 768-D Semantic Vibe Search, Reverse Editorial Ensemble & 3D Turntable
+
+    public func resolvePrimaryImageFileURL(for item: ItemRecord) -> URL? {
+        guard let asset = item.primaryMediaAsset else { return nil }
+        let hashToResolve = asset.cutoutHash ?? asset.blake3Hash
+        if let engine = engine,
+           let resolved = try? engine.resolveBlobPath(blake3Hash: hashToResolve, preferredWidthPx: 800),
+           FileManager.default.fileExists(atPath: resolved) {
+            return URL(fileURLWithPath: resolved)
+        }
+        let origPath = resolvePathAgainstVault(asset.originalPath)
+        if FileManager.default.fileExists(atPath: origPath) {
+            return URL(fileURLWithPath: origPath)
+        }
+        return nil
+    }
+
+    public func computeAndPersistEmbedding(for item: ItemRecord) async {
+        guard let engine = engine else { return }
+        let imgURL = resolvePrimaryImageFileURL(for: item)
+        let embedding = await SemanticIntelligenceEngine.embedItem(item, primaryImageURL: imgURL)
+        guard !embedding.isEmpty else { return }
+        do {
+            try engine.updateItemEmbedding(itemId: item.id, embedding: embedding)
+            self.items = (try? engine.listItems()) ?? self.items
+            self.analyticsSnapshot = try? engine.computeAnalytics(asOfTimestampMs: nil)
+        } catch {
+            // Keep UI responsive even if background embedding update is skipped
+        }
+    }
+
+    public func indexAllMissingEmbeddings() async {
+        guard let engine = engine, !isIndexingEmbeddings else { return }
+        let missing = items.filter { $0.embeddingSiglip2 == nil || $0.embeddingSiglip2?.isEmpty == true }
+        guard !missing.isEmpty else { return }
+
+        isIndexingEmbeddings = true
+        defer { isIndexingEmbeddings = false }
+
+        for item in missing {
+            let imgURL = resolvePrimaryImageFileURL(for: item)
+            let vec = await SemanticIntelligenceEngine.embedItem(item, primaryImageURL: imgURL)
+            if !vec.isEmpty {
+                try? engine.updateItemEmbedding(itemId: item.id, embedding: vec)
+            }
+        }
+        self.items = (try? engine.listItems()) ?? self.items
+        self.analyticsSnapshot = try? engine.computeAnalytics(asOfTimestampMs: nil)
+    }
+
+    public func executeSemanticVibeSearch(query: String) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let engine = engine else {
+            semanticSearchResults = []
+            semanticSearchLatencyMs = nil
+            return
+        }
+
+        if items.contains(where: { $0.embeddingSiglip2 == nil || $0.embeddingSiglip2?.isEmpty == true }) {
+            await indexAllMissingEmbeddings()
+        }
+
+        let queryVector = await SemanticIntelligenceEngine.embedTextQuery(trimmed)
+        let startNs = DispatchTime.now().uptimeNanoseconds
+        let hits = (try? engine.semanticSearch(queryEmbedding: queryVector, limit: 36)) ?? []
+        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - startNs) / 1_000_000.0
+
+        self.semanticSearchResults = hits
+        self.semanticSearchLatencyMs = elapsedMs
+    }
+
+    public func openEnsembleInSpatialLookbook(
+        matchedItems: [ItemRecord],
+        title: String = "Editorial Match Ensemble"
+    ) {
+        guard !matchedItems.isEmpty else {
+            presentToast("No matching closet pieces to load into Lookbook Studio")
+            return
+        }
+        let nowMs = Self.currentTimestampMs()
+        let layers: [SpatialCanvasLayer] = matchedItems.enumerated().map { idx, piece in
+            let slotPos: (Float, Float) = {
+                switch piece.category {
+                case .outerwear, .tailoring: return (0.30, 0.22)
+                case .shirts, .knitwear: return (0.48, 0.26)
+                case .trousers: return (0.46, 0.56)
+                case .footwear: return (0.52, 0.82)
+                case .accessories: return (0.72, 0.34)
+                case .other: return (Float(0.28 + Double(idx) * 0.14), Float(0.30 + Double(idx) * 0.14))
+                }
+            }()
+            return SpatialCanvasLayer(
+                itemId: piece.id,
+                zIndex: Int32(idx),
+                x: slotPos.0,
+                y: slotPos.1,
+                scale: 1.0,
+                rotationDeg: 0.0,
+                relitAssetHash: nil
+            )
+        }
+
+        let outfit = SpatialOutfit(
+            id: "outfit-editorial-\(nowMs)",
+            name: title,
+            layers: layers,
+            createdAtMs: nowMs,
+            updatedAtMs: nowMs
+        )
+        if let engine = engine {
+            _ = try? engine.upsertOutfit(outfit: outfit)
+            reloadAllVaultState()
+        }
+        pendingLookbookEnsembleItemIds = matchedItems.map(\.id)
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            activeSection = .lookbook
+        }
+        AtelierHaptics.drawerTransition()
+        presentToast("Opened \(matchedItems.count)-piece ensemble in Spatial Lookbook Studio")
+    }
+
+    public func attachTurntable3DModel(to itemId: String, usdzFileURL: URL) {
+        guard let engine = engine,
+              var item = items.first(where: { $0.id == itemId }) else { return }
+        do {
+            let stagedURL = try stageAccessibleFileCopy(for: usdzFileURL)
+            defer { try? FileManager.default.removeItem(at: stagedURL) }
+
+            let asset = try engine.ingestMediaFile(
+                sourceFilePath: stagedURL.path,
+                role: .turntable3D,
+                capturedAtMs: Self.currentTimestampMs()
+            )
+            // Materialize a .usdz-extension link in <vaultRoot>/turntable_usdz/ so SceneKit/ModelIO dispatches USDZ cleanly
+            _ = materializeUsdzExtensionURL(for: asset, fallbackSourceURL: stagedURL)
+
+            item.media.removeAll { $0.role == .turntable3D }
+            item.media.append(asset)
+            item.updatedAtMs = Self.currentTimestampMs()
+            _ = try engine.upsertItem(item: item)
+            AtelierHaptics.careTaskCompleted()
+            reloadAllVaultState()
+            presentToast("Attached 3D Heritage Turntable (.usdz) to \"\(item.name)\"")
+        } catch {
+            presentToast("3D Turntable import failed: \(error.localizedDescription)")
+        }
+    }
+
+    public func reconstructAndAttachTurntable3D(to itemId: String, inputURL: URL) async {
+        let didScope = inputURL.startAccessingSecurityScopedResource()
+        defer { if didScope { inputURL.stopAccessingSecurityScopedResource() } }
+
+        let outDir = vaultRootURL.appendingPathComponent("turntable_usdz", isDirectory: true)
+        try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let tempOutURL = outDir.appendingPathComponent("recon-\(itemId)-\(UUID().uuidString).usdz")
+
+        do {
+            let generatedUsdz = try await PhotogrammetryReconstructionCoordinator.shared.reconstructModel(
+                fromInputFolder: inputURL,
+                outputUsdzURL: tempOutURL
+            )
+            attachTurntable3DModel(to: itemId, usdzFileURL: generatedUsdz)
+            try? FileManager.default.removeItem(at: tempOutURL)
+        } catch {
+            presentToast("3D reconstruction failed: \(error.localizedDescription)")
+        }
+    }
+
+    public func resolveTurntable3DModelURL(for asset: MediaAsset) -> URL? {
+        materializeUsdzExtensionURL(for: asset, fallbackSourceURL: nil)
+    }
+
+    private func materializeUsdzExtensionURL(for asset: MediaAsset, fallbackSourceURL: URL?) -> URL? {
+        let cacheDir = vaultRootURL.appendingPathComponent("turntable_usdz", isDirectory: true)
+        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let targetUsdzURL = cacheDir.appendingPathComponent("\(asset.blake3Hash).usdz")
+
+        if FileManager.default.fileExists(atPath: targetUsdzURL.path) {
+            return targetUsdzURL
+        }
+
+        var candidateBlobPaths: [String] = []
+        if let engine = engine,
+           let resolved = try? engine.resolveBlobPath(blake3Hash: asset.blake3Hash, preferredWidthPx: 0) {
+            candidateBlobPaths.append(resolved)
+        }
+        if !asset.originalPath.isEmpty {
+            candidateBlobPaths.append(resolvePathAgainstVault(asset.originalPath))
+        }
+        if let fallback = fallbackSourceURL {
+            candidateBlobPaths.append(fallback.path)
+        }
+
+        for srcPath in candidateBlobPaths where FileManager.default.fileExists(atPath: srcPath) {
+            let srcURL = URL(fileURLWithPath: srcPath)
+            if (try? FileManager.default.linkItem(at: srcURL, to: targetUsdzURL)) != nil {
+                return targetUsdzURL
+            }
+            if (try? FileManager.default.copyItem(at: srcURL, to: targetUsdzURL)) != nil {
+                return targetUsdzURL
+            }
+        }
+        return nil
     }
 
     // MARK: - Backup Import / Export, CSV, APFS Snapshots & Sample Closet
@@ -1433,6 +1724,7 @@ public final class AtelierStore: ObservableObject {
                (report.migrated || report.itemsMigrated > 0 || report.sizesMigrated > 0 || report.outfitsMigrated > 0) {
                 reloadAllVaultState()
                 presentToast("Imported \(report.itemsMigrated) pieces, \(report.sizesMigrated) sizes, \(report.outfitsMigrated) outfits")
+                Task { @MainActor [weak self] in await self?.indexAllMissingEmbeddings() }
                 return true
             }
             // Fallback JSON parser for plain JSON item arrays or custom v1 payloads
@@ -1442,6 +1734,7 @@ public final class AtelierStore: ObservableObject {
                 if importedCount > 0 {
                     reloadAllVaultState()
                     presentToast("Imported \(importedCount) wardrobe record\(importedCount == 1 ? "" : "s")")
+                    Task { @MainActor [weak self] in await self?.indexAllMissingEmbeddings() }
                     return true
                 }
             }
@@ -1529,6 +1822,7 @@ public final class AtelierStore: ObservableObject {
         if csvImported > 0 {
             reloadAllVaultState()
             presentToast("Imported \(csvImported) item\(csvImported == 1 ? "" : "s") from CSV")
+            Task { @MainActor [weak self] in await self?.indexAllMissingEmbeddings() }
             return true
         }
 
@@ -1602,6 +1896,7 @@ public final class AtelierStore: ObservableObject {
 
         seedBuiltinSampleRecords(using: engine)
         reloadAllVaultState()
+        Task { @MainActor [weak self] in await self?.indexAllMissingEmbeddings() }
         presentToast("Loaded sample demo closet", undoTitle: "Undo") { [weak self] in
             guard let self, let engine = self.engine else { return }
             for cur in self.items { _ = try? engine.deleteItem(itemId: cur.id) }
@@ -1628,6 +1923,8 @@ public final class AtelierStore: ObservableObject {
         for item in prevItems { _ = try? engine.deleteItem(itemId: item.id) }
         for sz in prevSizes { _ = try? engine.deleteSize(sizeId: sz.id) }
         for out in prevOutfits { _ = try? engine.deleteOutfit(outfitId: out.id) }
+        signedProvenanceProofs.removeAll()
+        CoreSpotlightIndexer.shared.removeAllItems()
 
         reloadAllVaultState()
         presentToast("Cleared wardrobe vault", undoTitle: "Undo") { [weak self] in
@@ -1639,7 +1936,7 @@ public final class AtelierStore: ObservableObject {
         }
     }
 
-    // MARK: - Keyboard Shortcut & URL Scheme Deep-Link Handlers
+    // MARK: - Keyboard Shortcut, Spotlight & URL Scheme Deep-Link Handlers
 
     public func focusClosetSearch() {
         activeSection = .closet
@@ -1647,7 +1944,9 @@ public final class AtelierStore: ObservableObject {
     }
 
     public func handleEscapeCommand() {
-        if activeEditorMode != nil {
+        if TearOffPanelController.shared.isOpticalLoupeVisible {
+            TearOffPanelController.shared.closeOpticalLoupe()
+        } else if activeEditorMode != nil {
             activeEditorMode = nil
         } else if isVaultSheetPresented {
             isVaultSheetPresented = false
@@ -1658,10 +1957,43 @@ public final class AtelierStore: ObservableObject {
         }
     }
 
+    public func handleSpotlightUserActivity(_ userActivity: NSUserActivity) {
+        guard let targetId = CoreSpotlightIndexer.extractItemId(from: userActivity) else {
+            return
+        }
+        activeSection = .closet
+        NSApp.activate()
+        for window in NSApp.windows where !(window is NSPanel) {
+            window.makeKeyAndOrderFront(nil)
+        }
+        if items.contains(where: { $0.id == targetId }) {
+            openInspectionDrawer(for: targetId)
+        } else {
+            presentToast("Item \(targetId) not found in local vault")
+        }
+    }
+
     public func handleIncomingURL(_ url: URL) {
+        if url.isFileURL {
+            let ext = url.pathExtension.lowercased()
+            if ext == "atelier" || ext == "json" || ext == "csv" {
+                let didScope = url.startAccessingSecurityScopedResource()
+                defer { if didScope { url.stopAccessingSecurityScopedResource() } }
+                if let payload = try? String(contentsOf: url, encoding: .utf8) {
+                    _ = importRawPayload(payload)
+                }
+            }
+            return
+        }
+
         guard url.scheme?.lowercased() == "wardrobe" else { return }
         let host = url.host?.lowercased() ?? ""
         let pathParts = url.pathComponents.filter { $0 != "/" }
+
+        NSApp.activate()
+        for window in NSApp.windows where !(window is NSPanel) {
+            window.makeKeyAndOrderFront(nil)
+        }
 
         if host == "item", let targetId = pathParts.first, !targetId.isEmpty {
             activeSection = .closet
@@ -1674,10 +2006,222 @@ public final class AtelierStore: ObservableObject {
             activeSection = .shipments
         } else if host == "analytics" {
             activeSection = .analytics
-        } else if host == "sizing" || host == "outfits" {
-            activeSection = .sizingAndOutfits
+        } else if host == "lookbook" || host == "outfits" {
+            activeSection = .lookbook
+        } else if host == "sizing" || host == "lasts" {
+            activeSection = .sizing
         } else if host == "closet" {
             activeSection = .closet
+        }
+    }
+
+    // MARK: - Phase 4.2: Serverless P2P Sync (Iroh QUIC + Loro CRDT + XChaCha20-Poly1305 E2EE)
+
+    public func refreshSyncStatus() {
+        guard let engine = engine else { return }
+        self.syncStatus = engine.getSyncStatus()
+    }
+
+    /// Generates an ephemeral 5-minute P2P pairing QR ticket bound to the Keychain 256-bit E2EE sync key.
+    /// Zero background sockets open unless explicitly invoked by user click.
+    public func generateEphemeralPairingTicket(overrideEncryptionKeyHex: String? = nil) throws -> SyncPairingTicket {
+        guard let engine = engine else {
+            throw NSError(domain: "AtelierStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "Vault engine unavailable"])
+        }
+        let keyHex: String
+        if let custom = overrideEncryptionKeyHex?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            try TouchIdProvenanceEnclave.shared.updateSyncEncryptionKeyHex(custom)
+            keyHex = custom
+        } else {
+            keyHex = try TouchIdProvenanceEnclave.shared.loadOrCreateSyncEncryptionKeyHex()
+        }
+        let ticket = try engine.generateSyncPairingTicket(encryptionKeyHex: keyHex)
+        self.activePairingTicket = ticket
+        self.syncStatus = engine.getSyncStatus()
+        AtelierHaptics.careTaskCompleted()
+        return ticket
+    }
+
+    /// Connects to a peer Mac via an ephemeral Iroh pairing ticket and merges Loro CRDT operations over E2EE QUIC.
+    public func pairAndSyncWithPeer(
+        ticketPayload: String,
+        overrideEncryptionKeyHex: String? = nil
+    ) async throws -> SyncStatusSnapshot {
+        guard let engine = engine else {
+            throw NSError(domain: "AtelierStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "Vault engine unavailable"])
+        }
+        let cleanTicket = ticketPayload.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTicket.isEmpty else {
+            throw NSError(domain: "AtelierStore", code: 3, userInfo: [NSLocalizedDescriptionKey: "Paste a peer pairing ticket first."])
+        }
+
+        let keyHex: String
+        if let custom = overrideEncryptionKeyHex?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            try TouchIdProvenanceEnclave.shared.updateSyncEncryptionKeyHex(custom)
+            keyHex = custom
+        } else {
+            keyHex = try TouchIdProvenanceEnclave.shared.loadOrCreateSyncEncryptionKeyHex()
+        }
+
+        isSyncSessionActive = true
+        defer { isSyncSessionActive = false }
+
+        let snapshot = try await Task.detached(priority: .userInitiated) {
+            try engine.syncWithPeerTicket(
+                peerTicketPayload: cleanTicket,
+                encryptionKeyHex: keyHex
+            )
+        }.value
+
+        self.syncStatus = snapshot
+        reloadAllVaultState()
+        Task { @MainActor [weak self] in
+            await self?.indexAllMissingEmbeddings()
+        }
+        AtelierHaptics.deliveryMarked()
+        presentToast("P2P Vault Sync completed (\(snapshot.crdtOpCount) CRDT ops)")
+        return snapshot
+    }
+
+    // MARK: - Phase 4.3: Touch ID Ed25519 BLAKE3 Merkle Provenance & PDF/A Insurance Dossier
+
+    /// Returns the live BLAKE3 Merkle provenance proof for `itemId`, preserving any verified Touch ID Ed25519
+    /// signature from the current session as long as the item's Merkle root remains unchanged.
+    public func liveItemProvenanceProof(for itemId: String) -> MerkleProvenanceProof? {
+        guard let engine = engine,
+              let unsigned = try? engine.computeItemProvenance(
+                  itemId: itemId,
+                  signerPubHex: nil,
+                  signatureHex: nil
+              ) else {
+            return nil
+        }
+        if let cachedSigned = signedProvenanceProofs[itemId],
+           cachedSigned.merkleRootBlake3 == unsigned.merkleRootBlake3 {
+            return cachedSigned
+        }
+        return unsigned
+    }
+
+    /// Prompts Touch ID, signs the raw 32-byte decoded BLAKE3 Merkle root with Keychain Ed25519,
+    /// and verifies `proof.verified == true` deterministically inside `atelier-core`.
+    public func signAndVerifyItemProvenanceWithTouchId(for item: ItemRecord) async throws -> MerkleProvenanceProof {
+        guard let engine = engine else {
+            throw NSError(domain: "AtelierStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "Vault engine unavailable"])
+        }
+        let unsigned = try engine.computeItemProvenance(
+            itemId: item.id,
+            signerPubHex: nil,
+            signatureHex: nil
+        )
+        let signature = try await TouchIdProvenanceEnclave.shared.authenticateAndSignHexPayload(
+            unsigned.merkleRootBlake3,
+            reason: "Sign cryptographic BLAKE3 Merkle provenance root for \"\(item.name)\""
+        )
+        let verifiedProof = try engine.computeItemProvenance(
+            itemId: item.id,
+            signerPubHex: signature.publicKeyHex,
+            signatureHex: signature.signatureHex
+        )
+        signedProvenanceProofs[item.id] = verifiedProof
+        AtelierHaptics.careTaskCompleted()
+        if verifiedProof.verified {
+            presentToast("Touch ID Ed25519 provenance signature verified for \"\(item.name)\"")
+        } else {
+            presentToast("Signed provenance root for \"\(item.name)\"")
+        }
+        return verifiedProof
+    }
+
+    /// Prompts Touch ID to sign the collection BLAKE3 Merkle digest, runs `NSSavePanel` (`allowedContentTypes: [.pdf]`),
+    /// compiles the archival PDF/A insurance dossier in `< 150ms`, and reveals/opens the generated PDF/A.
+    public func exportTouchIdSignedInsuranceDossier(ownerDisplayName: String) async {
+        guard let engine = engine else { return }
+        guard !isExportingDossier else { return }
+
+        let cleanOwner: String = {
+            let trimmed = ownerDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+            let fullUser = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
+            return fullUser.isEmpty ? "Wardrobe Atelier Collector" : fullUser
+        }()
+
+        isExportingDossier = true
+        defer { isExportingDossier = false }
+
+        do {
+            // 1. Query canonical collection BLAKE3 Merkle root from Rust prior to Touch ID signing
+            let probeURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("atelier-dossier-probe-\(UUID().uuidString).pdf")
+            defer { try? FileManager.default.removeItem(at: probeURL) }
+
+            let unsignedProbe = try? engine.exportInsuranceDossier(
+                outputPdfPath: probeURL.path,
+                ownerDisplayName: cleanOwner,
+                signerPubHex: nil,
+                signatureHex: nil
+            )
+
+            let collectionRootHex: String = {
+                if let root = unsignedProbe?.merkleRootBlake3, !root.isEmpty {
+                    return root
+                }
+                // Deterministic 32-byte fallback digest if probe root is empty
+                let manifest = items
+                    .sorted { $0.id < $1.id }
+                    .map { "\($0.id):\($0.updatedAtMs)" }
+                    .joined(separator: "|")
+                let sha = SHA256.hash(data: Data(manifest.utf8))
+                return Data(sha).atelierHexLowerString
+            }()
+
+            // 2. Prompt Touch ID & sign the 32-byte collection Merkle digest with Keychain Ed25519
+            let signed = try await TouchIdProvenanceEnclave.shared.authenticateAndSignHexPayload(
+                collectionRootHex,
+                reason: "Sign Wardrobe Atelier Archival Insurance Dossier (PDF/A)"
+            )
+
+            // 3. Present native NSSavePanel for PDF/A output
+            let dateFormatter = DateFormatter()
+            dateFormatter.dateFormat = "yyyy-MM-dd"
+            let dateStamp = dateFormatter.string(from: Date())
+
+            let savePanel = NSSavePanel()
+            savePanel.title = "Export Touch ID Signed Insurance Dossier (PDF/A)"
+            savePanel.nameFieldStringValue = "Wardrobe_Atelier_Insurance_Dossier_\(dateStamp).pdf"
+            savePanel.allowedContentTypes = [.pdf]
+            savePanel.canCreateDirectories = true
+
+            guard savePanel.runModal() == .OK, let destinationURL = savePanel.url else {
+                return
+            }
+
+            let didScope = destinationURL.startAccessingSecurityScopedResource()
+            defer { if didScope { destinationURL.stopAccessingSecurityScopedResource() } }
+
+            // 4. Compile signed PDF/A Insurance Dossier via atelier-core
+            let report = try engine.exportInsuranceDossier(
+                outputPdfPath: destinationURL.path,
+                ownerDisplayName: cleanOwner,
+                signerPubHex: signed.publicKeyHex,
+                signatureHex: signed.signatureHex
+            )
+
+            self.lastDossierExportReport = report
+            AtelierHaptics.deliveryMarked()
+            presentToast("Compiled signed PDF/A dossier (\(report.itemCount) pieces in \(report.compileDurationMs) ms)")
+
+            if FileManager.default.fileExists(atPath: destinationURL.path) {
+                NSWorkspace.shared.open(destinationURL)
+                NSWorkspace.shared.activateFileViewerSelecting([destinationURL])
+            }
+        } catch let enclaveErr as TouchIdProvenanceError {
+            if case .cancelledByUser = enclaveErr {
+                return
+            }
+            presentToast(enclaveErr.localizedDescription)
+        } catch {
+            presentToast("Insurance dossier export failed: \(error.localizedDescription)")
         }
     }
 

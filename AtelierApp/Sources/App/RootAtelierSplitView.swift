@@ -80,6 +80,12 @@ public struct RootAtelierSplitView: View {
             }
         }
         .environment(\.atelierPalette, palette)
+        .onAppear {
+            TearOffPanelController.shared.installKeyboardMonitor(store: store)
+        }
+        .onChange(of: store.inspectedItemId) { _, _ in
+            TearOffPanelController.shared.syncInspectedItemIfVisible(store: store)
+        }
         .sheet(item: $store.activeEditorMode) { mode in
             GarmentEditorSheet(store: store, mode: mode)
                 .environment(\.atelierPalette, palette)
@@ -342,6 +348,26 @@ public struct RootAtelierSplitView: View {
 
                 HStack(spacing: 8) {
                     Button {
+                        TearOffPanelController.shared.toggleSizingQuickCard(store: store)
+                    } label: {
+                        Label("Sizing Card", systemImage: "ruler")
+                            .font(AtelierTypography.captionMedium)
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(palette.surfaceElevated)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(palette.borderStrong, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Pop Out Always-On-Top Tailor's Sizing Quick-Card (⌘⇧S)")
+
+                    Button {
                         store.triggerGlobalContinuityCamera()
                     } label: {
                         Label("iPhone Capture", systemImage: "iphone.rear.camera")
@@ -509,8 +535,10 @@ public struct RootAtelierSplitView: View {
             ShipmentsLedgerView(store: store)
         case .analytics:
             AnalyticsDashboardView(store: store)
-        case .sizingAndOutfits:
-            SizingAndOutfitsParityView(store: store)
+        case .lookbook:
+            SpatialLookbookStudioView(store: store)
+        case .sizing:
+            AnatomicalSizingStudioView(store: store)
         }
     }
 

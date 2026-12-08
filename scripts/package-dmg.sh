@@ -29,7 +29,7 @@ if command -v lipo >/dev/null 2>&1; then
   lipo -info "$MACOS_BIN"
 fi
 
-# Verify bundled icon and offline variable fonts inside Contents/Resources
+# Verify bundled icon, offline variable fonts, and QuickLook extension inside .app bundle
 for required_res in \
   "Contents/Resources/AppIcon.icns" \
   "Contents/Resources/Fonts/Newsreader-Variable.ttf" \
@@ -40,6 +40,11 @@ for required_res in \
     exit 1
   fi
 done
+
+if [[ ! -d "$APP_PATH/Contents/PlugIns/AtelierQuickLook.appex" ]]; then
+  echo "ERROR: Missing embedded QuickLook extension 'Contents/PlugIns/AtelierQuickLook.appex' inside '$APP_PATH'" >&2
+  exit 1
+fi
 
 if command -v codesign >/dev/null 2>&1; then
   echo "==> Verifying ad-hoc code signature..."
