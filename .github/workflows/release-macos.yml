@@ -22,7 +22,7 @@ env:
 jobs:
   build-test-package-macos:
     name: Build, Test & Verify Native macOS Universal App (.dmg)
-    runs-on: macos-15
+    runs-on: macos-latest
 
     steps:
       - name: Checkout repository
