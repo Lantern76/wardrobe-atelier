@@ -1,0 +1,387 @@
+pub mod analytics;
+pub mod migrate_v1;
+pub mod provenance;
+pub mod schema;
+pub mod sizing_graph;
+pub mod sync;
+pub mod vault;
+
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+
+pub use schema::*;
+
+uniffi::setup_scaffolding!();
+
+/// Pure UniFFI utility: converts a `#RRGGBB` hex string into perceptual OKLCH coordinates.
+#[uniffi::export]
+pub fn color_hex_to_oklch(hex: String) -> OklchColor {
+    OklchColor::from_hex(&hex)
+}
+
+/// Pure UniFFI utility: builds a `MaterialProfile` with inferred PBR fabric properties.
+#[uniffi::export]
+pub fn infer_material_from_description(
+    color_name: String,
+    hex: String,
+    description: String,
+    category: GarmentCategory,
+) -> MaterialProfile {
+    let oklch = OklchColor::from_hex(&hex);
+    let combined = format!("{color_name} {description}");
+    let (fabric_type, sheen, roughness) = FabricType::infer_from_text(&combined, category);
+    MaterialProfile {
+        color_name,
+        oklch_primary: oklch.clone(),
+        oklch_palette: vec![oklch],
+        fabric_type,
+        sheen,
+        roughness,
+        fiber_composition: None,
+    }
+}
+
+/// Thread-safe embedded multimodal vault & analytics engine bridged to Swift via Mozilla UniFFI.
+#[derive(uniffi::Object)]
+pub struct AtelierVaultEngine {
+    root_dir: PathBuf,
+    runtime: tokio::runtime::Runtime,
+    store: Arc<vault::VaultCoordinator>,
+    sync_state: RwLock<SyncStatusSnapshot>,
+}
+
+#[uniffi::export]
+impl AtelierVaultEngine {
+    #[uniffi::constructor]
+    pub fn open(vault_root_dir: String) -> Result<Arc<Self>, AtelierError> {
+        let root_dir = PathBuf::from(&vault_root_dir);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|e| AtelierError::VaultError {
+                reason: format!("Failed to initialize tokio runtime: {e}"),
+            })?;
+        let store = runtime.block_on(vault::VaultCoordinator::open(&root_dir))?;
+        Ok(Arc::new(Self {
+            root_dir,
+            runtime,
+            store: Arc::new(store),
+            sync_state: RwLock::new(SyncStatusSnapshot {
+                sync_enabled: false,
+                paired_peers: 0,
+                last_synced_at_ms: None,
+                crdt_op_count: 0,
+            }),
+        }))
+    }
+
+    pub fn vault_root_dir(&self) -> String {
+        self.root_dir.to_string_lossy().into_owned()
+    }
+
+    pub fn migrate_legacy_v1_if_present(
+        &self,
+        legacy_json_path: String,
+    ) -> Result<MigrationReport, AtelierError> {
+        self.runtime.block_on(migrate_v1::migrate_from_file(
+            &self.store,
+            &PathBuf::from(legacy_json_path),
+        ))
+    }
+
+    pub fn import_v1_json_string(
+        &self,
+        json_payload: String,
+    ) -> Result<MigrationReport, AtelierError> {
+        self.runtime
+            .block_on(migrate_v1::migrate_from_json_str(&self.store, &json_payload))
+    }
+
+    pub fn export_vault_json_backup(&self, target_path: String) -> Result<String, AtelierError> {
+        self.runtime
+            .block_on(self.store.export_json_backup(&PathBuf::from(target_path)))
+    }
+
+    pub fn create_vault_snapshot(&self, label: String) -> Result<String, AtelierError> {
+        let snap = vault::apfs_snapshot::snapshot_vault_dir(&self.root_dir, &label)?;
+        Ok(snap.to_string_lossy().into_owned())
+    }
+
+    pub fn seed_demo_closet_if_empty(&self) -> Result<u32, AtelierError> {
+        self.runtime
+            .block_on(migrate_v1::seed_demo_if_empty(&self.store))
+    }
+
+    pub fn list_items(&self) -> Result<Vec<ItemRecord>, AtelierError> {
+        self.runtime.block_on(self.store.list_items())
+    }
+
+    pub fn get_item(&self, item_id: String) -> Result<ItemRecord, AtelierError> {
+        self.runtime.block_on(self.store.get_item(&item_id))
+    }
+
+    pub fn upsert_item(&self, item: ItemRecord) -> Result<ItemRecord, AtelierError> {
+        self.runtime.block_on(self.store.upsert_item(item))
+    }
+
+    pub fn delete_item(&self, item_id: String) -> Result<bool, AtelierError> {
+        self.runtime.block_on(self.store.delete_item(&item_id))
+    }
+
+    pub fn ingest_media_file(
+        &self,
+        source_file_path: String,
+        role: MediaRole,
+        captured_at_ms: i64,
+    ) -> Result<MediaAsset, AtelierError> {
+        self.store
+            .ingest_media_file(&PathBuf::from(source_file_path), role, captured_at_ms)
+    }
+
+    pub fn attach_cutout_to_media(
+        &self,
+        original_blake3_hash: String,
+        cutout_file_path: String,
+    ) -> Result<MediaAsset, AtelierError> {
+        self.store
+            .attach_cutout(&original_blake3_hash, &PathBuf::from(cutout_file_path))
+    }
+
+    pub fn resolve_blob_path(
+        &self,
+        blake3_hash: String,
+        preferred_width_px: u32,
+    ) -> Result<String, AtelierError> {
+        let p = self
+            .store
+            .resolve_blob_path(&blake3_hash, preferred_width_px)?;
+        Ok(p.to_string_lossy().into_owned())
+    }
+
+    pub fn update_item_embedding(
+        &self,
+        item_id: String,
+        embedding: Vec<f32>,
+    ) -> Result<(), AtelierError> {
+        self.runtime
+            .block_on(self.store.update_item_embedding(&item_id, embedding))
+    }
+
+    pub fn semantic_search(
+        &self,
+        query_embedding: Vec<f32>,
+        limit: u32,
+    ) -> Result<Vec<ItemRecord>, AtelierError> {
+        self.runtime
+            .block_on(self.store.semantic_search(&query_embedding, limit as usize))
+    }
+
+    pub fn log_wear(
+        &self,
+        item_id: String,
+        outfit_id: Option<String>,
+        weather: Option<WeatherExposure>,
+        timestamp_ms: i64,
+    ) -> Result<ItemRecord, AtelierError> {
+        let mut item = self.runtime.block_on(self.store.get_item(&item_id))?;
+        let event = analytics::apply_wear_event(
+            &mut item,
+            outfit_id,
+            weather.unwrap_or(WeatherExposure::Clear),
+            timestamp_ms,
+        );
+        self.runtime.block_on(self.store.append_event(event))?;
+        self.runtime.block_on(self.store.upsert_item(item))
+    }
+
+    pub fn log_outfit_wear(
+        &self,
+        outfit_id: String,
+        weather: Option<WeatherExposure>,
+        timestamp_ms: i64,
+    ) -> Result<Vec<ItemRecord>, AtelierError> {
+        let outfits = self.runtime.block_on(self.store.list_outfits())?;
+        let outfit = outfits
+            .into_iter()
+            .find(|o| o.id == outfit_id)
+            .ok_or_else(|| AtelierError::NotFound {
+                item_id: outfit_id.clone(),
+            })?;
+        let mut updated = Vec::with_capacity(outfit.layers.len());
+        for layer in outfit.layers {
+            let item = self.log_wear(
+                layer.item_id,
+                Some(outfit_id.clone()),
+                weather,
+                timestamp_ms,
+            )?;
+            updated.push(item);
+        }
+        Ok(updated)
+    }
+
+    pub fn complete_care_task(
+        &self,
+        item_id: String,
+        task_id: String,
+        is_conditioning: bool,
+        timestamp_ms: i64,
+    ) -> Result<ItemRecord, AtelierError> {
+        let mut item = self.runtime.block_on(self.store.get_item(&item_id))?;
+        let event =
+            analytics::apply_care_completion(&mut item, &task_id, is_conditioning, timestamp_ms);
+        self.runtime.block_on(self.store.append_event(event))?;
+        self.runtime.block_on(self.store.upsert_item(item))
+    }
+
+    pub fn list_events(
+        &self,
+        item_id: Option<String>,
+    ) -> Result<Vec<WardrobeEventRecord>, AtelierError> {
+        self.runtime
+            .block_on(self.store.list_events(item_id.as_deref()))
+    }
+
+    pub fn compute_analytics(
+        &self,
+        as_of_timestamp_ms: Option<i64>,
+    ) -> Result<WardrobeAnalyticsSnapshot, AtelierError> {
+        let items = self.runtime.block_on(self.store.list_items())?;
+        let events = self.runtime.block_on(self.store.list_events(None))?;
+        let now_ms = as_of_timestamp_ms.unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+        Ok(analytics::compute_wardrobe_analytics(&items, &events, now_ms))
+    }
+
+    pub fn scrub_closet_at(&self, as_of_timestamp_ms: i64) -> Result<Vec<ItemRecord>, AtelierError> {
+        let items = self.runtime.block_on(self.store.list_items())?;
+        let events = self.runtime.block_on(self.store.list_events(None))?;
+        Ok(analytics::replay_items_as_of(&items, &events, as_of_timestamp_ms))
+    }
+
+    pub fn list_sizes(&self) -> Result<Vec<SizingProfile>, AtelierError> {
+        self.runtime.block_on(self.store.list_sizes())
+    }
+
+    pub fn upsert_size(&self, profile: SizingProfile) -> Result<SizingProfile, AtelierError> {
+        self.runtime.block_on(self.store.upsert_size(profile))
+    }
+
+    pub fn delete_size(&self, size_id: String) -> Result<bool, AtelierError> {
+        self.runtime.block_on(self.store.delete_size(&size_id))
+    }
+
+    pub fn list_outfits(&self) -> Result<Vec<SpatialOutfit>, AtelierError> {
+        self.runtime.block_on(self.store.list_outfits())
+    }
+
+    pub fn upsert_outfit(&self, outfit: SpatialOutfit) -> Result<SpatialOutfit, AtelierError> {
+        self.runtime.block_on(self.store.upsert_outfit(outfit))
+    }
+
+    pub fn delete_outfit(&self, outfit_id: String) -> Result<bool, AtelierError> {
+        self.runtime.block_on(self.store.delete_outfit(&outfit_id))
+    }
+
+    pub fn list_heritage_lasts(&self) -> Vec<LastGeometrySpec> {
+        sizing_graph::builtin_heritage_lasts()
+    }
+
+    pub fn predict_last_fit(
+        &self,
+        benchmark_last_id: String,
+        benchmark_size_label: String,
+        target_last_id: String,
+        foot_length_mm: Option<f32>,
+        ball_girth_mm: Option<f32>,
+    ) -> Result<LastFitPrediction, AtelierError> {
+        sizing_graph::predict_cross_brand_last_fit(
+            &benchmark_last_id,
+            &benchmark_size_label,
+            &target_last_id,
+            foot_length_mm,
+            ball_girth_mm,
+        )
+    }
+
+    pub fn simulate_watchlist_acquisition(
+        &self,
+        candidate_item_id: String,
+    ) -> Result<WatchlistSimulationReport, AtelierError> {
+        let items = self.runtime.block_on(self.store.list_items())?;
+        let events = self.runtime.block_on(self.store.list_events(None))?;
+        analytics::simulate_watchlist_candidate(&items, &events, &candidate_item_id)
+    }
+
+    pub fn get_sync_status(&self) -> SyncStatusSnapshot {
+        self.sync_state
+            .read()
+            .map(|s| s.clone())
+            .unwrap_or(SyncStatusSnapshot {
+                sync_enabled: false,
+                paired_peers: 0,
+                last_synced_at_ms: None,
+                crdt_op_count: 0,
+            })
+    }
+
+    pub fn generate_sync_pairing_ticket(
+        &self,
+        encryption_key_hex: String,
+    ) -> Result<SyncPairingTicket, AtelierError> {
+        sync::generate_pairing_ticket(&self.root_dir, &encryption_key_hex)
+    }
+
+    pub fn sync_with_peer_ticket(
+        &self,
+        peer_ticket_payload: String,
+        encryption_key_hex: String,
+    ) -> Result<SyncStatusSnapshot, AtelierError> {
+        let status = self.runtime.block_on(sync::sync_with_peer(
+            &self.store,
+            &peer_ticket_payload,
+            &encryption_key_hex,
+        ))?;
+        if let Ok(mut guard) = self.sync_state.write() {
+            *guard = status.clone();
+        }
+        Ok(status)
+    }
+
+    pub fn compute_item_provenance(
+        &self,
+        item_id: String,
+        signer_pub_hex: Option<String>,
+        signature_hex: Option<String>,
+    ) -> Result<MerkleProvenanceProof, AtelierError> {
+        let item = self.runtime.block_on(self.store.get_item(&item_id))?;
+        let events = self
+            .runtime
+            .block_on(self.store.list_events(Some(&item_id)))?;
+        provenance::compute_merkle_proof(
+            &item,
+            &events,
+            signer_pub_hex.as_deref(),
+            signature_hex.as_deref(),
+        )
+    }
+
+    pub fn export_insurance_dossier(
+        &self,
+        output_pdf_path: String,
+        owner_display_name: String,
+        signer_pub_hex: Option<String>,
+        signature_hex: Option<String>,
+    ) -> Result<DossierExportResult, AtelierError> {
+        let items = self.runtime.block_on(self.store.list_items())?;
+        let events = self.runtime.block_on(self.store.list_events(None))?;
+        provenance::compile_insurance_dossier(
+            &items,
+            &events,
+            &PathBuf::from(output_pdf_path),
+            &owner_display_name,
+            signer_pub_hex.as_deref(),
+            signature_hex.as_deref(),
+        )
+    }
+}

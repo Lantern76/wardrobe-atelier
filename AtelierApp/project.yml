@@ -1,0 +1,109 @@
+name: AtelierApp
+options:
+  bundleIdPrefix: com.wardrobeatelier
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    DEAD_CODE_STRIPPING: YES
+    ENABLE_TESTABILITY: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ENABLE_HARDENED_RUNTIME: NO
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_REQUIRED: NO
+    AD_HOC_CODE_SIGNING_ALLOWED: YES
+    DEVELOPMENT_TEAM: ""
+  configs:
+    Debug:
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+      ONLY_ACTIVE_ARCH: YES
+    Release:
+      SWIFT_COMPILATION_MODE: wholemodule
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+      GCC_OPTIMIZATION_LEVEL: s
+
+targets:
+  AtelierApp:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Sources
+      - path: Generated
+        excludes:
+          - "*.h"
+          - "*.modulemap"
+      - path: Resources
+        excludes:
+          - Fonts
+      - path: Resources/Fonts
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - framework: AtelierCore.xcframework
+        embed: false
+      - sdk: Security.framework
+      - sdk: CoreFoundation.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: QuartzCore.framework
+      - sdk: Vision.framework
+      - sdk: CoreML.framework
+      - sdk: LocalAuthentication.framework
+      - sdk: PDFKit.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: libiconv.tbd
+      - sdk: libresolv.tbd
+      - sdk: libz.tbd
+      - sdk: libc++.tbd
+    settings:
+      base:
+        PRODUCT_NAME: "Wardrobe Atelier"
+        PRODUCT_MODULE_NAME: AtelierApp
+        PRODUCT_BUNDLE_IDENTIFIER: com.wardrobeatelier.app
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: AtelierApp.entitlements
+        COMBINE_HIDPI_IMAGES: YES
+
+  AtelierAppTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Tests
+    dependencies:
+      - target: AtelierApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wardrobeatelier.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Wardrobe Atelier.app/Contents/MacOS/Wardrobe Atelier"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  AtelierApp:
+    build:
+      targets:
+        AtelierApp: all
+        AtelierAppTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - AtelierAppTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

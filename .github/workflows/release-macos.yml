@@ -1,80 +1,137 @@
-name: Build macOS App (.dmg)
+name: Wardrobe Atelier v2.0 — macOS Release & Guardrails
 
 on:
   workflow_dispatch:
   push:
+    branches:
+      - v2-native
     tags:
-      - 'v*'
+      - 'v2*'
+  pull_request:
+    branches:
+      - main
+      - v2-native
 
 permissions:
   contents: write
 
+env:
+  MACOSX_DEPLOYMENT_TARGET: "14.0"
+  CARGO_TERM_COLOR: always
+
 jobs:
-  build-macos-universal:
-    name: Build Universal macOS Installer (Apple Silicon + Intel)
-    runs-on: macos-latest
+  build-test-package-macos:
+    name: Build, Test & Verify Native macOS Universal App (.dmg)
+    runs-on: macos-15
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: 'npm'
-
-      - name: Set up Rust stable (Apple Silicon + Intel targets)
+      - name: Set up Rust stable toolchain (Apple Silicon + Intel targets)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
-      - name: Cache Rust build artifacts
+      - name: Cache Cargo workspace artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: './src-tauri -> target'
+          workspaces: "atelier-core -> atelier-core/target"
 
-      - name: Install frontend & Tauri CLI dependencies
-        run: npm ci
+      - name: Run atelier-core Rust unit & integration tests
+        run: cargo test --manifest-path atelier-core/Cargo.toml
 
-      - name: Build Universal macOS .app & .dmg (Ad-Hoc Signed)
-        run: npx tauri build --target universal-apple-darwin
-
-      - name: Prepare clean downloadable installer artifacts
+      - name: Ensure XcodeGen is installed
         run: |
-          mkdir -p release-assets
-          DMG_FILE=$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -name "*.dmg" | head -n 1)
-          APP_DIR="src-tauri/target/universal-apple-darwin/release/bundle/macos/Wardrobe Atelier.app"
+          command -v xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen --version
+          xcodebuild -version
 
-          cp "$DMG_FILE" "release-assets/Wardrobe-Atelier-macOS-universal.dmg"
-          ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "release-assets/Wardrobe-Atelier-macOS-universal.app.zip"
-          shasum -a 256 release-assets/* > release-assets/SHA256SUMS.txt
-          ls -lh release-assets/
+      - name: Build Universal AtelierCore.xcframework (UniFFI + staticlib)
+        run: ./scripts/build-xcframework.sh --universal
 
-      - name: Upload macOS .dmg to GitHub Actions Run Summary
+      - name: Generate AtelierApp.xcodeproj deterministically via XcodeGen
+        run: cd AtelierApp && xcodegen generate
+
+      - name: Build Wardrobe Atelier Release .app (Universal2 + Metal Shaders)
+        run: |
+          xcodebuild \
+            -project AtelierApp/AtelierApp.xcodeproj \
+            -scheme AtelierApp \
+            -configuration Release \
+            -derivedDataPath build \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            build
+
+      - name: Run Swift + UniFFI Bridge XCTest suite
+        run: |
+          xcodebuild \
+            -project AtelierApp/AtelierApp.xcodeproj \
+            -scheme AtelierApp \
+            -configuration Release \
+            -derivedDataPath build \
+            -destination 'platform=macOS,arch=arm64' \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            test
+
+      - name: Package Wardrobe-Atelier-v2-macOS.dmg & SHA-256 checksums
+        run: ./scripts/package-dmg.sh
+
+      - name: Enforce Release Guardrails (<= 50 MB Hard DMG Gate & Zero Bundled Model Weights)
+        run: |
+          ./scripts/verify-guardrails.sh
+
+          DMG_FILE="release-assets/Wardrobe-Atelier-v2-macOS.dmg"
+          APP_DIR="build/Build/Products/Release/Wardrobe Atelier.app"
+          DMG_BYTES=$(stat -f%z "$DMG_FILE")
+          DMG_MB=$(awk -v b="$DMG_BYTES" 'BEGIN { printf "%.2f", b / (1024.0 * 1024.0) }')
+
+          if (( DMG_BYTES > 52428800 )); then
+            echo "::error::DMG size ${DMG_MB} MB (${DMG_BYTES} bytes) exceeds 50 MB (52428800 bytes) hard limit!"
+            exit 1
+          fi
+
+          BUNDLED_WEIGHTS=$(find "$APP_DIR" -type f \( -iname "*.safetensors" -o -iname "*.gguf" -o -iname "*.onnx" -o -iname "*.mlx" \) | wc -l | tr -d ' ')
+          if [[ "$BUNDLED_WEIGHTS" != "0" ]]; then
+            echo "::error::Found $BUNDLED_WEIGHTS forbidden AI model weight files inside $APP_DIR!"
+            exit 1
+          fi
+
+          {
+            echo "### Wardrobe Atelier v2.0 — Release Gate Summary"
+            echo ""
+            echo "| Guardrail | Measured | Budget / Gate | Status |"
+            echo "| :--- | :--- | :--- | :--- |"
+            echo "| \`Wardrobe-Atelier-v2-macOS.dmg\` Size | **${DMG_MB} MB** (\`${DMG_BYTES}\` bytes) | <= 45 MB target / **50 MB hard fail** | PASS |"
+            echo "| Bundled AI Weights (\`.safetensors\`/\`.gguf\`/\`.onnx\`/\`.mlx\`) | **${BUNDLED_WEIGHTS} files** | **0 files** | PASS |"
+            echo "| Architectures | \`$(lipo -archs "$APP_DIR/Contents/MacOS/Wardrobe Atelier")\` | \`arm64 x86_64\` | PASS |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Wardrobe Atelier v2.0 macOS release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Wardrobe-Atelier-macOS-Universal-Installer
+          name: Wardrobe-Atelier-v2-macOS
           path: release-assets/*
           retention-days: 90
 
-      - name: Publish to GitHub Releases (on version tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish to GitHub Releases (on version tags v2*)
+        if: startsWith(github.ref, 'refs/tags/v2')
         uses: softprops/action-gh-release@v2
         with:
           files: release-assets/*
           generate_release_notes: true
           body: |
-            ## Wardrobe Atelier for macOS (Universal — Apple Silicon & Intel)
+            ## Wardrobe Atelier v2.0 for macOS (Native SwiftUI + Metal 3 + Rust LanceDB Core)
 
             ### Installation
-            1. Download **`Wardrobe-Atelier-macOS-universal.dmg`** below.
+            1. Download **`Wardrobe-Atelier-v2-macOS.dmg`** below (Universal binary for Apple Silicon & Intel Macs running macOS 14 Sonoma or newer).
             2. Open the `.dmg` and drag **Wardrobe Atelier** into your **Applications** folder.
+            3. Existing Wardrobe Atelier v1.0 vaults in `~/Library/Application Support/com.wardrobeatelier.app/wardrobe.json` are automatically backed up (`wardrobe.v1.backup.<timestamp>.json`) and migrated losslessly on first launch.
 
-            ### First-Launch Note (Free / Community Distribution)
-            Because Wardrobe Atelier is distributed directly for free outside the Mac App Store without a paid Apple Developer ID notarization certificate, macOS displays a one-time security check the **very first time** you open a browser-downloaded copy:
+            ### First-Launch Note (Ad-Hoc Signed Free Distribution)
+            Because Wardrobe Atelier is distributed directly for free outside the Mac App Store without a paid Apple Developer ID notarization certificate:
             1. Try opening **Wardrobe Atelier** from `/Applications` (click **Done** on the initial prompt).
             2. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to *Wardrobe Atelier*.
             *(Alternatively, run `xattr -cr "/Applications/Wardrobe Atelier.app"` once in Terminal.)*
-
-            All subsequent launches open immediately like any other Mac app. Your wardrobe data and garment photos remain 100% offline in `~/Library/Application Support/com.wardrobeatelier.app/`.

@@ -1,0 +1,387 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+public struct VaultManagementSheet: View {
+    @ObservedObject public var store: AtelierStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.atelierPalette) private var palette
+
+    @State private var rawImportText: String = ""
+    @State private var isImportFilePickerPresented: Bool = false
+
+    public init(store: AtelierStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            sheetHeader
+
+            Divider().overlay(palette.borderHairline)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    appearanceThemeSection
+                    localVaultAndSnapshotsSection
+                    exportBackupsSection
+                    importAndPasteSection
+                    demoAndDangerZoneSection
+                }
+                .padding(22)
+            }
+
+            Divider().overlay(palette.borderHairline)
+
+            HStack {
+                Text("100% Offline Local Vault · Zero Telemetry · Content-Addressed BLAKE3")
+                    .font(AtelierTypography.microBadge)
+                    .foregroundStyle(palette.inkTertiary)
+                Spacer()
+                Button("Done") {
+                    dismiss()
+                }
+                .buttonStyle(.plain)
+                .font(AtelierTypography.bodySemibold)
+                .foregroundStyle(palette.canvas)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 8).fill(palette.inkPrimary))
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 13)
+        }
+        .frame(width: 620, height: 670)
+        .background(palette.surfaceElevated)
+        .fileImporter(
+            isPresented: $isImportFilePickerPresented,
+            allowedContentTypes: [.json, .commaSeparatedText, .plainText],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                let didScope = url.startAccessingSecurityScopedResource()
+                defer { if didScope { url.stopAccessingSecurityScopedResource() } }
+                if let content = try? String(contentsOf: url, encoding: .utf8),
+                   store.importRawPayload(content) {
+                    dismiss()
+                }
+            }
+        }
+    }
+
+    // MARK: - Header
+
+    private var sheetHeader: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Local Vault, Backups & Appearance")
+                    .font(AtelierTypography.editorialTitle)
+                    .foregroundStyle(palette.inkPrimary)
+                Text("Manage APFS vault snapshots, v1/v2 JSON backups, CSV spreadsheets, and calibrated Display-P3 themes.")
+                    .font(AtelierTypography.caption)
+                    .foregroundStyle(palette.inkSecondary)
+            }
+            Spacer()
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(palette.inkSecondary)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(palette.surfaceInset))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 16)
+    }
+
+    // MARK: - Theme Switcher (Archival Linen / Candlelit Atelier)
+
+    private var appearanceThemeSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("CALIBRATED DISPLAY-P3 APPEARANCE")
+                .font(AtelierTypography.sectionEyebrow)
+                .tracking(0.6)
+                .foregroundStyle(palette.inkSecondary)
+
+            HStack(spacing: 10) {
+                ForEach(AtelierAppearanceMode.allCases) { mode in
+                    let isSelected = store.appearanceMode == mode
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            store.appearanceMode = mode
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: mode.sfSymbol)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(isSelected ? palette.accentLeather : palette.inkSecondary)
+                            Text(mode.displayName)
+                                .font(AtelierTypography.captionMedium)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(isSelected ? palette.accentLeather.opacity(0.12) : palette.surfaceInset)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(isSelected ? palette.accentLeather : palette.borderHairline, lineWidth: isSelected ? 1.5 : 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: - Local Vault Location, Finder Reveal & APFS Snapshot
+
+    private var localVaultAndSnapshotsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("MACOS LOCAL VAULT & APFS SNAPSHOTS")
+                .font(AtelierTypography.sectionEyebrow)
+                .tracking(0.6)
+                .foregroundStyle(palette.inkSecondary)
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: "externaldrive.fill.badge.checkmark")
+                        .font(.system(size: 18))
+                        .foregroundStyle(palette.accentLeather)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Content-Addressed Multimodal Vault")
+                            .font(AtelierTypography.bodySemibold)
+                            .foregroundStyle(palette.inkPrimary)
+                        Text(store.vaultRootURL.path)
+                            .font(AtelierTypography.monoSmall)
+                            .foregroundStyle(palette.inkSecondary)
+                            .textSelection(.enabled)
+                    }
+                    Spacer()
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        store.revealVaultInFinder()
+                    } label: {
+                        Label("Reveal Vault in Finder", systemImage: "folder")
+                            .font(AtelierTypography.captionMedium)
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(palette.surfaceElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.borderStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        store.createVaultSnapshot(label: "manual")
+                    } label: {
+                        Label("Create Instant APFS Snapshot", systemImage: "clock.badge.checkmark")
+                            .font(AtelierTypography.captionMedium)
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(palette.accentNavy))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 11).fill(palette.surfaceInset))
+            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(palette.borderHairline, lineWidth: 1))
+        }
+    }
+
+    // MARK: - JSON & CSV Export
+
+    private var exportBackupsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("EXPORT PORTABLE BACKUPS")
+                .font(AtelierTypography.sectionEyebrow)
+                .tracking(0.6)
+                .foregroundStyle(palette.inkSecondary)
+
+            HStack(spacing: 10) {
+                Button {
+                    runJsonBackupSavePanel()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.doc.fill")
+                            .foregroundStyle(palette.accentLeather)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Export Full Backup (.json)")
+                                .font(AtelierTypography.bodySemibold)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("Items, sizing profiles, outfits & provenance")
+                                .font(AtelierTypography.microBadge)
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderStrong, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    runCsvExportSavePanel()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "tablecells")
+                            .foregroundStyle(palette.accentNavy)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Export Spreadsheet (.csv)")
+                                .font(AtelierTypography.bodySemibold)
+                                .foregroundStyle(palette.inkPrimary)
+                            Text("RFC-4180 table for Numbers / Excel")
+                                .font(AtelierTypography.microBadge)
+                                .foregroundStyle(palette.inkSecondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderStrong, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Import File or Paste JSON/CSV
+
+    private var importAndPasteSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("IMPORT V1 / V2 BACKUP OR CSV ROWS")
+                    .font(AtelierTypography.sectionEyebrow)
+                    .tracking(0.6)
+                    .foregroundStyle(palette.inkSecondary)
+
+                Spacer()
+
+                Button {
+                    isImportFilePickerPresented = true
+                } label: {
+                    Label("Choose .json or .csv File…", systemImage: "doc.badge.plus")
+                        .font(AtelierTypography.captionMedium)
+                        .foregroundStyle(palette.accentNavy)
+                }
+                .buttonStyle(.plain)
+            }
+
+            TextEditor(text: $rawImportText)
+                .font(AtelierTypography.monoSmall)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .frame(height: 86)
+                .background(RoundedRectangle(cornerRadius: 9).fill(palette.surfaceInset))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.borderHairline, lineWidth: 1))
+
+            HStack {
+                Text("Supports Wardrobe Atelier v1.0/v2.0 JSON backups or comma-separated spreadsheet rows.")
+                    .font(AtelierTypography.microBadge)
+                    .foregroundStyle(palette.inkTertiary)
+                Spacer()
+                Button {
+                    if store.importRawPayload(rawImportText) {
+                        rawImportText = ""
+                        dismiss()
+                    }
+                } label: {
+                    Text("Run Paste Import")
+                        .font(AtelierTypography.captionMedium)
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(palette.accentLeather))
+                }
+                .buttonStyle(.plain)
+                .disabled(rawImportText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+
+    // MARK: - Sample Closet & Vault Reset
+
+    private var demoAndDangerZoneSection: some View {
+        HStack {
+            Button {
+                store.loadSampleDemoCloset()
+                dismiss()
+            } label: {
+                Label("Load Sample Demo Closet", systemImage: "sparkles")
+                    .font(AtelierTypography.captionMedium)
+                    .foregroundStyle(palette.inkPrimary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.borderStrong, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            Button {
+                store.clearEntireWardrobe()
+                dismiss()
+            } label: {
+                Label("Clear Entire Wardrobe", systemImage: "trash")
+                    .font(AtelierTypography.captionMedium)
+                    .foregroundStyle(palette.dangerCrimson)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(palette.dangerCrimson.opacity(0.10)))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: - Native AppKit Save Panels
+
+    private func runJsonBackupSavePanel() {
+        let panel = NSSavePanel()
+        panel.title = "Export Wardrobe Atelier JSON Backup"
+        panel.nameFieldStringValue = "wardrobe_atelier_backup_\(Self.isoDateStamp()).json"
+        panel.allowedContentTypes = [.json]
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url {
+            store.exportJsonBackup(to: url)
+        }
+    }
+
+    private func runCsvExportSavePanel() {
+        let panel = NSSavePanel()
+        panel.title = "Export Wardrobe Atelier CSV Spreadsheet"
+        panel.nameFieldStringValue = "wardrobe_atelier_items_\(Self.isoDateStamp()).csv"
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try store.buildCsvExportPayload().write(to: url, atomically: true, encoding: .utf8)
+                store.presentToast("Exported wardrobe spreadsheet (.csv)")
+            } catch {
+                store.presentToast("CSV export failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private static func isoDateStamp() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Date())
+    }
+}
