@@ -22,7 +22,7 @@ env:
 jobs:
   build-test-package-macos:
     name: Build, Test & Verify Native macOS Universal App (.dmg)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
 
     steps:
       - name: Checkout repository
@@ -66,12 +66,13 @@ jobs:
 
       - name: Run Swift + UniFFI Bridge XCTest suite
         run: |
+          HOST_ARCH="$(uname -m)"
           xcodebuild \
             -project AtelierApp/AtelierApp.xcodeproj \
             -scheme AtelierApp \
             -configuration Release \
             -derivedDataPath build \
-            -destination 'platform=macOS,arch=arm64' \
+            -destination "platform=macOS,arch=${HOST_ARCH}" \
             ARCHS="arm64 x86_64" \
             ONLY_ACTIVE_ARCH=NO \
             test
