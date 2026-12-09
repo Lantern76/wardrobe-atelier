@@ -240,20 +240,6 @@ fn parse_weather_from_event(ev: &WardrobeEventRecord) -> WeatherExposure {
     WeatherExposure::Clear
 }
 
-fn extract_json_u32(json: &str, key: &str) -> Option<u32> {
-    let idx = json.find(key)?;
-    let after = json[idx + key.len()..].trim_start();
-    let after_colon = after.strip_prefix(':')?.trim_start();
-    let digits_len = after_colon
-        .bytes()
-        .take_while(|b| b.is_ascii_digit())
-        .count();
-    if digits_len == 0 {
-        return None;
-    }
-    after_colon[..digits_len].parse().ok()
-}
-
 /// Closet Time Scrubber: deterministically reconstructs closet state as of `as_of_timestamp_ms`.
 pub fn replay_items_as_of(
     items: &[ItemRecord],
@@ -301,7 +287,6 @@ pub fn replay_items_as_of(
             item_events.sort_by_key(|(idx, ev)| (ev.timestamp_ms, *idx));
         }
 
-        let mut first_wear_ev: Option<&WardrobeEventRecord> = None;
         let mut wear_event_count = 0u32;
         let mut care_task_ids_from_events = Vec::new();
         let mut has_care_events = false;
@@ -310,9 +295,6 @@ pub fn replay_items_as_of(
         for (_, ev) in item_events.iter() {
             match ev.event_kind.as_str() {
                 "WearLogged" => {
-                    if first_wear_ev.is_none() {
-                        first_wear_ev = Some(*ev);
-                    }
                     wear_event_count += 1;
                 }
                 "CareCompleted" => {
@@ -344,15 +326,7 @@ pub fn replay_items_as_of(
 
         let has_wear_or_care = wear_event_count > 0 || has_care_events;
         if has_wear_or_care {
-            let baseline_wears = if let Some(first_wear) = first_wear_ev {
-                let parsed_wear_num = extract_json_u32(&first_wear.payload_json, "\"wear_number\"");
-                match parsed_wear_num {
-                    Some(n) if n >= 1 => n - 1,
-                    _ => item.wear_count.saturating_sub(wear_event_count),
-                }
-            } else {
-                item.wear_count
-            };
+            let baseline_wears = item.wear_count.saturating_sub(wear_event_count);
 
             item.wear_count = baseline_wears;
             if wear_event_count > 0 {
