@@ -107,10 +107,14 @@ public struct VaultManagementSheet: View {
             if case .success(let urls) = result, let url = urls.first {
                 let didScope = url.startAccessingSecurityScopedResource()
                 defer { if didScope { url.stopAccessingSecurityScopedResource() } }
-                if let content = try? String(contentsOf: url, encoding: .utf8),
-                   store.importRawPayload(content),
-                   !isEmbeddedInSettingsScene {
-                    dismiss()
+                let content = (try? String(contentsOf: url, encoding: .utf8))
+                    ?? (try? String(contentsOf: url, encoding: .isoLatin1))
+                if let content {
+                    if store.importRawPayload(content), !isEmbeddedInSettingsScene {
+                        dismiss()
+                    }
+                } else {
+                    store.presentToast("Could not read selected file as text")
                 }
             }
         }
@@ -362,12 +366,12 @@ public struct VaultManagementSheet: View {
         }
     }
 
-    // MARK: - Import File or Paste JSON/CSV
+    // MARK: - Import File or Paste Archive / HTML Dashboard / JSON / CSV
 
     private var importAndPasteSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("IMPORT V1 / V2 BACKUP OR CSV ROWS")
+                Text("IMPORT BACKUP, STANDALONE .HTML DASHBOARD OR CSV")
                     .font(AtelierTypography.sectionEyebrow)
                     .tracking(0.6)
                     .foregroundStyle(palette.inkSecondary)
@@ -377,11 +381,12 @@ public struct VaultManagementSheet: View {
                 Button {
                     isImportFilePickerPresented = true
                 } label: {
-                    Label("Choose .json or .csv File…", systemImage: "doc.badge.plus")
+                    Label("Choose .atelier, .html, .json or .csv…", systemImage: "doc.badge.plus")
                         .font(AtelierTypography.captionMedium)
                         .foregroundStyle(palette.accentNavy)
                 }
                 .buttonStyle(.plain)
+                .help("Import a .atelier archive, standalone Wardrobe Atelier .html dashboard (preserving embedded photos), .json backup, or .csv spreadsheet.")
             }
 
             TextEditor(text: $rawImportText)
@@ -393,7 +398,7 @@ public struct VaultManagementSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.borderHairline, lineWidth: 1))
 
             HStack {
-                Text("Supports Wardrobe Atelier v1.0/v2.0 JSON backups or comma-separated spreadsheet rows.")
+                Text("Supports .atelier archives, v1.0/v2.0 .json backups, standalone .html dashboards (preserving embedded photos), or .csv rows.")
                     .font(AtelierTypography.microBadge)
                     .foregroundStyle(palette.inkTertiary)
                 Spacer()
@@ -494,7 +499,7 @@ public struct VaultManagementSheet: View {
     }
 
     private static var supportedImportContentTypes: [UTType] {
-        var types: [UTType] = [.json, .commaSeparatedText, .plainText]
+        var types: [UTType] = [.json, .html, .commaSeparatedText, .plainText]
         if let atelierUTI = UTType("com.wardrobeatelier.backup") {
             types.insert(atelierUTI, at: 0)
         } else if let atelierExt = UTType(filenameExtension: "atelier") {

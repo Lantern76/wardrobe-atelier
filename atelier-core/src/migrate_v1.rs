@@ -561,12 +561,32 @@ async fn migrate_json_internal(
 }
 
 fn parse_v1_envelope(raw: &str) -> Result<LegacyV1Envelope, AtelierError> {
-    let root: Value = serde_json::from_str(raw).map_err(|e| AtelierError::MigrationError {
-        reason: format!("Invalid v1 JSON syntax: {e}"),
-    })?;
+    let trimmed = raw.trim();
+    if trimmed.starts_with('<') {
+        return parse_v1_html_or_js_dashboard(trimmed);
+    }
 
+    match serde_json::from_str::<Value>(trimmed) {
+        Ok(root) => parse_v1_json_root(root),
+        Err(json_err) => {
+            if trimmed.contains("DEFAULT_ITEMS") {
+                parse_v1_html_or_js_dashboard(trimmed)
+            } else {
+                Err(AtelierError::MigrationError {
+                    reason: format!("Invalid v1 JSON syntax: {json_err}"),
+                })
+            }
+        }
+    }
+}
+
+fn parse_v1_json_root(root: Value) -> Result<LegacyV1Envelope, AtelierError> {
     match root {
-        Value::Object(ref map) if map.contains_key("items") || map.contains_key("sizes") || map.contains_key("outfits") => {
+        Value::Object(ref map)
+            if map.contains_key("items")
+                || map.contains_key("sizes")
+                || map.contains_key("outfits") =>
+        {
             serde_json::from_value(root).map_err(|e| AtelierError::MigrationError {
                 reason: format!("Failed parsing v1 wardrobe envelope: {e}"),
             })
@@ -598,6 +618,942 @@ fn parse_v1_envelope(raw: &str) -> Result<LegacyV1Envelope, AtelierError> {
         _ => Err(AtelierError::MigrationError {
             reason: "Unsupported v1 JSON root value (expected object or array)".to_string(),
         }),
+    }
+}
+
+/// Deterministically extracts `DEFAULT_ITEMS` (required) and optional `DEFAULT_SIZES`,
+/// `DEFAULT_OUTFITS`, and `TODAY_LABEL` from a standalone Wardrobe Atelier `.html` dashboard
+/// or JavaScript source snippet in O(N) single-pass byte scanning.
+fn parse_v1_html_or_js_dashboard(src: &str) -> Result<LegacyV1Envelope, AtelierError> {
+    let scripts = extract_html_script_bodies(src);
+    if scripts.is_empty() {
+        return Err(AtelierError::MigrationError {
+            reason: "HTML document does not contain a Wardrobe Atelier DEFAULT_ITEMS payload"
+                .to_string(),
+        });
+    }
+
+    let mut default_items_val: Option<Vec<Value>> = None;
+    let mut default_sizes_val: Option<Vec<Value>> = None;
+    let mut default_outfits_val: Option<Vec<Value>> = None;
+    let mut today_label: Option<String> = None;
+
+    for js in scripts {
+        scan_js_script_for_atelier_payloads(
+            js,
+            &mut default_items_val,
+            &mut default_sizes_val,
+            &mut default_outfits_val,
+            &mut today_label,
+        )?;
+    }
+
+    let Some(items_arr) = default_items_val else {
+        return Err(AtelierError::MigrationError {
+            reason: "Document does not contain a Wardrobe Atelier DEFAULT_ITEMS array payload"
+                .to_string(),
+        });
+    };
+
+    let items: Vec<LegacyV1Item> =
+        serde_json::from_value(Value::Array(items_arr)).map_err(|e| {
+            AtelierError::MigrationError {
+                reason: format!("Failed decoding DEFAULT_ITEMS from HTML dashboard: {e}"),
+            }
+        })?;
+
+    let sizes: Vec<LegacyV1Size> = match default_sizes_val {
+        Some(arr) => {
+            serde_json::from_value(Value::Array(arr)).map_err(|e| AtelierError::MigrationError {
+                reason: format!("Failed decoding DEFAULT_SIZES from HTML dashboard: {e}"),
+            })?
+        }
+        None => Vec::new(),
+    };
+
+    let outfits: Vec<LegacyV1Outfit> = match default_outfits_val {
+        Some(arr) => {
+            serde_json::from_value(Value::Array(arr)).map_err(|e| AtelierError::MigrationError {
+                reason: format!("Failed decoding DEFAULT_OUTFITS from HTML dashboard: {e}"),
+            })?
+        }
+        None => Vec::new(),
+    };
+
+    Ok(LegacyV1Envelope {
+        updated_at: today_label,
+        items,
+        sizes,
+        outfits,
+    })
+}
+
+fn starts_with_ascii_icase(bytes: &[u8], prefix_lower: &[u8]) -> bool {
+    bytes.len() >= prefix_lower.len()
+        && bytes[..prefix_lower.len()]
+            .iter()
+            .zip(prefix_lower.iter())
+            .all(|(&b, &p)| b.to_ascii_lowercase() == p)
+}
+
+fn extract_html_script_bodies(src: &str) -> Vec<&str> {
+    let bytes = src.as_bytes();
+    if !src.trim_start().starts_with('<') {
+        return vec![src];
+    }
+
+    let mut bodies = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // Skip HTML comments `<!-- ... -->` so commented-out `<script>` tags are ignored.
+        if bytes[i..].starts_with(b"<!--") {
+            i += 4;
+            while i + 3 <= bytes.len() && &bytes[i..i + 3] != b"-->" {
+                i += 1;
+            }
+            i = (i + 3).min(bytes.len());
+            continue;
+        }
+
+        if bytes[i] == b'<' && starts_with_ascii_icase(&bytes[i..], b"<script") {
+            let after_tag_name = i + 7;
+            let valid_boundary = after_tag_name == bytes.len()
+                || matches!(
+                    bytes[after_tag_name],
+                    b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0C'
+                );
+            if valid_boundary {
+                // Scan past attributes of `<script ...>` to its closing `>`.
+                let mut p = after_tag_name;
+                let mut attr_quote: Option<u8> = None;
+                while p < bytes.len() {
+                    let b = bytes[p];
+                    if let Some(q) = attr_quote {
+                        if b == q {
+                            attr_quote = None;
+                        }
+                    } else if b == b'"' || b == b'\'' {
+                        attr_quote = Some(b);
+                    } else if b == b'>' {
+                        break;
+                    }
+                    p += 1;
+                }
+                if p >= bytes.len() {
+                    break;
+                }
+
+                // Check for self-closing `<script ... />`.
+                let mut back = p;
+                while back > after_tag_name && bytes[back - 1].is_ascii_whitespace() {
+                    back -= 1;
+                }
+                if back > after_tag_name && bytes[back - 1] == b'/' {
+                    i = p + 1;
+                    continue;
+                }
+
+                let body_start = p + 1;
+                let mut close_pos = body_start;
+                let mut found_close = None;
+                while close_pos < bytes.len() {
+                    if bytes[close_pos] == b'<'
+                        && starts_with_ascii_icase(&bytes[close_pos..], b"</script")
+                    {
+                        let end_name = close_pos + 8;
+                        if end_name == bytes.len()
+                            || matches!(
+                                bytes[end_name],
+                                b'>' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0C'
+                            )
+                        {
+                            found_close = Some(close_pos);
+                            break;
+                        }
+                    }
+                    close_pos += 1;
+                }
+
+                if let Some(body_end) = found_close {
+                    bodies.push(&src[body_start..body_end]);
+                    let mut end_gt = body_end + 8;
+                    while end_gt < bytes.len() && bytes[end_gt] != b'>' {
+                        end_gt += 1;
+                    }
+                    i = (end_gt + 1).min(bytes.len());
+                    continue;
+                } else {
+                    bodies.push(&src[body_start..]);
+                    break;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    bodies
+}
+
+fn is_js_ident_start_byte(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b == b'$'
+}
+
+fn is_js_ident_continue_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+fn utf8_char_width(first_byte: u8) -> usize {
+    if first_byte < 0x80 {
+        1
+    } else if (first_byte & 0xE0) == 0xC0 {
+        2
+    } else if (first_byte & 0xF0) == 0xE0 {
+        3
+    } else {
+        4
+    }
+}
+
+fn skip_js_ws_and_comments(bytes: &[u8], mut i: usize) -> Result<usize, String> {
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // UTF-8 BOM `\u{FEFF}` or NBSP `\u{00A0}`
+        if bytes[i..].starts_with(&[0xEF, 0xBB, 0xBF]) {
+            i += 3;
+            continue;
+        }
+        if bytes[i..].starts_with(&[0xC2, 0xA0]) {
+            i += 2;
+            continue;
+        }
+        if bytes[i..].starts_with(b"//") {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i..].starts_with(b"/*") {
+            i += 2;
+            let mut closed = false;
+            while i + 2 <= bytes.len() {
+                if &bytes[i..i + 2] == b"*/" {
+                    i += 2;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                return Err("Unterminated JavaScript block comment `/* ... */`".to_string());
+            }
+            continue;
+        }
+        break;
+    }
+    Ok(i)
+}
+
+fn skip_js_string_or_template(bytes: &[u8], start_quote_pos: usize) -> usize {
+    let quote = bytes[start_quote_pos];
+    let mut i = start_quote_pos + 1;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' {
+            i += 1;
+            if i < bytes.len() {
+                i += utf8_char_width(bytes[i]);
+            }
+            continue;
+        }
+        if b == quote {
+            return i + 1;
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+fn skip_js_regex_literal(bytes: &[u8], slash_pos: usize) -> usize {
+    let mut i = slash_pos + 1;
+    let mut in_char_class = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' {
+            i += 1;
+            if i < bytes.len() {
+                i += utf8_char_width(bytes[i]);
+            }
+            continue;
+        }
+        if b == b'\n' || b == b'\r' {
+            return i;
+        }
+        if b == b'[' {
+            in_char_class = true;
+        } else if b == b']' {
+            in_char_class = false;
+        } else if b == b'/' && !in_char_class {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            return i;
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+fn scan_js_script_for_atelier_payloads(
+    js: &str,
+    default_items: &mut Option<Vec<Value>>,
+    default_sizes: &mut Option<Vec<Value>>,
+    default_outfits: &mut Option<Vec<Value>>,
+    today_label: &mut Option<String>,
+) -> Result<(), AtelierError> {
+    // Quick O(N) substring pre-filter so tiny unrelated `<script>` blocks skip immediately.
+    if !js.contains("DEFAULT_ITEMS")
+        && !js.contains("DEFAULT_SIZES")
+        && !js.contains("DEFAULT_OUTFITS")
+    {
+        return Ok(());
+    }
+
+    let bytes = js.as_bytes();
+    let mut i = 0usize;
+    let mut can_divide = false;
+
+    while i < bytes.len() {
+        i = skip_js_ws_and_comments(bytes, i)
+            .map_err(|reason| AtelierError::MigrationError { reason })?;
+        if i >= bytes.len() {
+            break;
+        }
+
+        let b = bytes[i];
+        if b == b'\'' || b == b'"' || b == b'`' {
+            i = skip_js_string_or_template(bytes, i);
+            can_divide = true;
+            continue;
+        }
+
+        if b == b'/' {
+            if can_divide {
+                i += 1;
+                can_divide = false;
+            } else {
+                i = skip_js_regex_literal(bytes, i);
+                can_divide = true;
+            }
+            continue;
+        }
+
+        if is_js_ident_start_byte(b) {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && is_js_ident_continue_byte(bytes[i]) {
+                i += 1;
+            }
+            let ident = &js[start..i];
+
+            if matches!(
+                ident,
+                "DEFAULT_ITEMS" | "DEFAULT_SIZES" | "DEFAULT_OUTFITS" | "TODAY_LABEL"
+            ) {
+                let after_ident = skip_js_ws_and_comments(bytes, i)
+                    .map_err(|reason| AtelierError::MigrationError { reason })?;
+                if after_ident < bytes.len()
+                    && bytes[after_ident] == b'='
+                    && bytes.get(after_ident + 1) != Some(&b'=')
+                    && bytes.get(after_ident + 1) != Some(&b'>')
+                {
+                    let rhs_pos = skip_js_ws_and_comments(bytes, after_ident + 1)
+                        .map_err(|reason| AtelierError::MigrationError { reason })?;
+                    if ident == "TODAY_LABEL" {
+                        if today_label.is_none()
+                            && rhs_pos < bytes.len()
+                            && matches!(bytes[rhs_pos], b'\'' | b'"' | b'`')
+                        {
+                            let mut parser = JsLiteralParser::new(js, rhs_pos);
+                            if let Ok(s) = parser.parse_string() {
+                                if !s.trim().is_empty() {
+                                    *today_label = Some(s);
+                                }
+                                i = parser.pos;
+                                can_divide = true;
+                                continue;
+                            }
+                        }
+                    } else if rhs_pos < bytes.len() && bytes[rhs_pos] == b'[' {
+                        let mut parser = JsLiteralParser::new(js, rhs_pos);
+                        let arr = parser.parse_array().map_err(|reason| {
+                            AtelierError::MigrationError {
+                                reason: format!("Failed parsing {ident} JS array literal: {reason}"),
+                            }
+                        })?;
+                        match ident {
+                            "DEFAULT_ITEMS" if default_items.is_none() => {
+                                *default_items = Some(arr);
+                            }
+                            "DEFAULT_SIZES" if default_sizes.is_none() => {
+                                *default_sizes = Some(arr);
+                            }
+                            "DEFAULT_OUTFITS" if default_outfits.is_none() => {
+                                *default_outfits = Some(arr);
+                            }
+                            _ => {}
+                        }
+                        i = parser.pos;
+                        can_divide = true;
+                        continue;
+                    }
+                }
+            }
+
+            can_divide = !matches!(
+                ident,
+                "return"
+                    | "throw"
+                    | "case"
+                    | "delete"
+                    | "void"
+                    | "typeof"
+                    | "instanceof"
+                    | "in"
+                    | "of"
+                    | "new"
+                    | "yield"
+                    | "await"
+                    | "else"
+            );
+            continue;
+        }
+
+        if b.is_ascii_digit() {
+            i += 1;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'.')
+            {
+                i += 1;
+            }
+            can_divide = true;
+            continue;
+        }
+
+        if b == b')' || b == b']' {
+            i += 1;
+            can_divide = true;
+            continue;
+        }
+
+        i += utf8_char_width(b);
+        can_divide = false;
+    }
+
+    Ok(())
+}
+
+/// O(N) single-pass JavaScript object/array literal parser converting JS data literals
+/// (unquoted identifier keys, single/double/template strings with `\'` and JS escape sequences,
+/// `//` & `/* ... */` comments, trailing commas, `undefined` / `void 0`) directly into `serde_json::Value`.
+struct JsLiteralParser<'a> {
+    src: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsLiteralParser<'a> {
+    fn new(src: &'a str, pos: usize) -> Self {
+        Self {
+            src,
+            bytes: src.as_bytes(),
+            pos,
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn skip_ws(&mut self) -> Result<(), String> {
+        self.pos = skip_js_ws_and_comments(self.bytes, self.pos)?;
+        Ok(())
+    }
+
+    fn parse_value(&mut self) -> Result<Value, String> {
+        self.skip_ws()?;
+        let Some(b) = self.peek() else {
+            return Err("Unexpected end of input while parsing JS value".to_string());
+        };
+
+        match b {
+            b'{' => Ok(Value::Object(self.parse_object()?)),
+            b'[' => Ok(Value::Array(self.parse_array()?)),
+            b'\'' | b'"' | b'`' => Ok(Value::String(self.parse_string()?)),
+            b'-' | b'+' | b'.' | b'0'..=b'9' => self.parse_number(),
+            b'!' => {
+                self.pos += 1;
+                let inner = self.parse_value()?;
+                let truthy = match inner {
+                    Value::Bool(v) => v,
+                    Value::Null => false,
+                    Value::Number(n) => n.as_f64().map(|v| v != 0.0).unwrap_or(false),
+                    Value::String(s) => !s.is_empty(),
+                    Value::Array(_) | Value::Object(_) => true,
+                };
+                Ok(Value::Bool(!truthy))
+            }
+            _ if is_js_ident_start_byte(b) || b >= 0x80 => {
+                let ident = self.parse_identifier()?;
+                match ident.as_str() {
+                    "true" => Ok(Value::Bool(true)),
+                    "false" => Ok(Value::Bool(false)),
+                    "null" | "undefined" | "NaN" | "Infinity" => Ok(Value::Null),
+                    "void" => {
+                        let _ = self.parse_value()?;
+                        Ok(Value::Null)
+                    }
+                    other => Err(format!(
+                        "Unsupported unquoted JS identifier value `{other}` at byte {}",
+                        self.pos
+                    )),
+                }
+            }
+            _ => Err(format!(
+                "Unexpected byte `{}` (0x{b:02X}) at offset {}",
+                b as char, self.pos
+            )),
+        }
+    }
+
+    fn parse_array(&mut self) -> Result<Vec<Value>, String> {
+        self.skip_ws()?;
+        if self.peek() != Some(b'[') {
+            return Err(format!("Expected `[` at byte {}", self.pos));
+        }
+        self.pos += 1;
+
+        let mut items = Vec::new();
+        loop {
+            self.skip_ws()?;
+            if self.peek() == Some(b']') {
+                self.pos += 1;
+                return Ok(items);
+            }
+            // Handle sparse array elision `[,]` as `null`.
+            if self.peek() == Some(b',') {
+                items.push(Value::Null);
+                self.pos += 1;
+                continue;
+            }
+
+            let val = self.parse_value()?;
+            items.push(val);
+
+            self.skip_ws()?;
+            match self.peek() {
+                Some(b',') => {
+                    self.pos += 1;
+                }
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(items);
+                }
+                other => {
+                    return Err(format!(
+                        "Expected `,` or `]` in JS array at byte {}, found {:?}",
+                        self.pos,
+                        other.map(|c| c as char)
+                    ));
+                }
+            }
+        }
+    }
+
+    fn parse_object(&mut self) -> Result<serde_json::Map<String, Value>, String> {
+        self.skip_ws()?;
+        if self.peek() != Some(b'{') {
+            return Err(format!("Expected `{{` at byte {}", self.pos));
+        }
+        self.pos += 1;
+
+        let mut map = serde_json::Map::new();
+        loop {
+            self.skip_ws()?;
+            if self.peek() == Some(b'}') {
+                self.pos += 1;
+                return Ok(map);
+            }
+
+            let Some(b) = self.peek() else {
+                return Err("Unterminated JS object literal".to_string());
+            };
+            let key = match b {
+                b'\'' | b'"' | b'`' => self.parse_string()?,
+                b'0'..=b'9' => {
+                    let start = self.pos;
+                    while self.pos < self.bytes.len()
+                        && (self.bytes[self.pos].is_ascii_alphanumeric()
+                            || self.bytes[self.pos] == b'_')
+                    {
+                        self.pos += 1;
+                    }
+                    self.src[start..self.pos].to_string()
+                }
+                _ if is_js_ident_start_byte(b) || b >= 0x80 => self.parse_identifier()?,
+                _ => {
+                    return Err(format!(
+                        "Expected object property key at byte {}, found `{}`",
+                        self.pos, b as char
+                    ));
+                }
+            };
+
+            self.skip_ws()?;
+            if self.peek() != Some(b':') {
+                return Err(format!(
+                    "Expected `:` after object key `{key}` at byte {}",
+                    self.pos
+                ));
+            }
+            self.pos += 1;
+
+            let val = self.parse_value()?;
+            map.insert(key, val);
+
+            self.skip_ws()?;
+            match self.peek() {
+                Some(b',') => {
+                    self.pos += 1;
+                }
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(map);
+                }
+                other => {
+                    return Err(format!(
+                        "Expected `,` or `}}` in JS object at byte {}, found {:?}",
+                        self.pos,
+                        other.map(|c| c as char)
+                    ));
+                }
+            }
+        }
+    }
+
+    fn parse_identifier(&mut self) -> Result<String, String> {
+        let start = self.pos;
+        if self.pos < self.bytes.len() && self.bytes[self.pos] < 0x80 {
+            if !is_js_ident_start_byte(self.bytes[self.pos]) {
+                return Err(format!("Invalid identifier start at byte {}", self.pos));
+            }
+            self.pos += 1;
+            while self.pos < self.bytes.len() && is_js_ident_continue_byte(self.bytes[self.pos]) {
+                self.pos += 1;
+            }
+            // If followed by non-ASCII Unicode identifier continuation chars, consume them cleanly.
+            while self.pos < self.bytes.len() && self.bytes[self.pos] >= 0x80 {
+                let Some(ch) = self.src[self.pos..].chars().next() else {
+                    break;
+                };
+                if ch.is_alphanumeric() || ch == '_' {
+                    self.pos += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+        } else {
+            for ch in self.src[self.pos..].chars() {
+                if ch.is_alphanumeric() || ch == '_' || ch == '$' {
+                    self.pos += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+        }
+
+        if self.pos == start {
+            return Err(format!("Empty identifier at byte {}", self.pos));
+        }
+        Ok(self.src[start..self.pos].to_string())
+    }
+
+    fn parse_string(&mut self) -> Result<String, String> {
+        let Some(quote) = self.peek() else {
+            return Err("Expected string literal opening quote".to_string());
+        };
+        self.pos += 1;
+        let start = self.pos;
+
+        // Fast O(N) unescaped scan — handles multi-megabyte base64 data URIs in a single slice copy!
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == quote {
+                let s = self.src[start..self.pos].to_string();
+                self.pos += 1;
+                return Ok(s);
+            }
+            if b == b'\\' {
+                break;
+            }
+            self.pos += 1;
+        }
+
+        if self.pos >= self.bytes.len() {
+            return Err("Unterminated JS string literal".to_string());
+        }
+
+        // Slow path: string contains at least one backslash escape sequence.
+        let mut out = String::from(&self.src[start..self.pos]);
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == quote {
+                self.pos += 1;
+                return Ok(out);
+            }
+            if b == b'\\' {
+                self.pos += 1;
+                if self.pos >= self.bytes.len() {
+                    return Err("Unterminated escape sequence at end of JS string".to_string());
+                }
+                let esc = self.bytes[self.pos];
+                self.pos += 1;
+                match esc {
+                    b'\'' => out.push('\''),
+                    b'"' => out.push('"'),
+                    b'`' => out.push('`'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'b' => out.push('\u{0008}'),
+                    b'f' => out.push('\u{000C}'),
+                    b'v' => out.push('\u{000B}'),
+                    b'0' => out.push('\0'),
+                    b'\n' => {
+                        // Line continuation `\\\n`
+                    }
+                    b'\r' => {
+                        if self.peek() == Some(b'\n') {
+                            self.pos += 1;
+                        }
+                    }
+                    b'x' => {
+                        let code = self.read_fixed_hex(2)?;
+                        if let Some(ch) = char::from_u32(code) {
+                            out.push(ch);
+                        }
+                    }
+                    b'u' => {
+                        let ch = self.read_unicode_escape()?;
+                        out.push(ch);
+                    }
+                    other => {
+                        if other < 0x80 {
+                            out.push(other as char);
+                        } else {
+                            // Step back 1 byte so we decode the full UTF-8 scalar cleanly.
+                            self.pos -= 1;
+                            if let Some(ch) = self.src[self.pos..].chars().next() {
+                                out.push(ch);
+                                self.pos += ch.len_utf8();
+                            }
+                        }
+                    }
+                }
+            } else {
+                let chunk_start = self.pos;
+                while self.pos < self.bytes.len()
+                    && self.bytes[self.pos] != quote
+                    && self.bytes[self.pos] != b'\\'
+                {
+                    self.pos += 1;
+                }
+                out.push_str(&self.src[chunk_start..self.pos]);
+            }
+        }
+
+        Err("Unterminated JS string literal".to_string())
+    }
+
+    fn read_fixed_hex(&mut self, digits: usize) -> Result<u32, String> {
+        if self.pos + digits > self.bytes.len() {
+            return Err("Truncated hex escape in JS string".to_string());
+        }
+        let hex_slice = &self.src[self.pos..self.pos + digits];
+        let val = u32::from_str_radix(hex_slice, 16)
+            .map_err(|_| format!("Invalid hex escape `{hex_slice}` in JS string"))?;
+        self.pos += digits;
+        Ok(val)
+    }
+
+    fn read_unicode_escape(&mut self) -> Result<char, String> {
+        if self.peek() == Some(b'{') {
+            self.pos += 1;
+            let start = self.pos;
+            while self.pos < self.bytes.len() && self.bytes[self.pos] != b'}' {
+                self.pos += 1;
+            }
+            if self.pos >= self.bytes.len() || self.pos == start {
+                return Err("Invalid braced Unicode escape `\\u{...}` in JS string".to_string());
+            }
+            let hex_slice = &self.src[start..self.pos];
+            self.pos += 1; // consume `}`
+            let code = u32::from_str_radix(hex_slice, 16)
+                .map_err(|_| format!("Invalid Unicode hex `{hex_slice}`"))?;
+            return char::from_u32(code)
+                .ok_or_else(|| format!("Unicode scalar out of range: 0x{code:X}"));
+        }
+
+        let hi = self.read_fixed_hex(4)?;
+        if (0xD800..=0xDBFF).contains(&hi) {
+            if self.bytes[self.pos..].starts_with(b"\\u")
+                && self.bytes.get(self.pos + 2) != Some(&b'{')
+            {
+                let saved = self.pos;
+                self.pos += 2;
+                if let Ok(lo) = self.read_fixed_hex(4) {
+                    if (0xDC00..=0xDFFF).contains(&lo) {
+                        let combined = 0x10000 + (((hi - 0xD800) << 10) | (lo - 0xDC00));
+                        if let Some(ch) = char::from_u32(combined) {
+                            return Ok(ch);
+                        }
+                    }
+                }
+                self.pos = saved;
+            }
+            return Ok('\u{FFFD}');
+        }
+        char::from_u32(hi).ok_or_else(|| format!("Invalid UTF-16 scalar 0x{hi:04X}"))
+    }
+
+    fn parse_number(&mut self) -> Result<Value, String> {
+        let mut is_neg = false;
+        if self.peek() == Some(b'-') {
+            is_neg = true;
+            self.pos += 1;
+        } else if self.peek() == Some(b'+') {
+            self.pos += 1;
+        }
+        self.skip_ws()?;
+
+        // Support `Infinity` after `-` / `+` as JSON `null`.
+        if self.bytes[self.pos..].starts_with(b"Infinity") {
+            self.pos += 8;
+            return Ok(Value::Null);
+        }
+
+        // Support hex integer literals `0x...` / `0X...`.
+        if self.bytes[self.pos..].starts_with(b"0x") || self.bytes[self.pos..].starts_with(b"0X") {
+            self.pos += 2;
+            let start = self.pos;
+            while self.pos < self.bytes.len()
+                && (self.bytes[self.pos].is_ascii_hexdigit() || self.bytes[self.pos] == b'_')
+            {
+                self.pos += 1;
+            }
+            let cleaned: String = self.src[start..self.pos]
+                .chars()
+                .filter(|&c| c != '_')
+                .collect();
+            let val = i64::from_str_radix(&cleaned, 16)
+                .map_err(|e| format!("Invalid hex number `0x{cleaned}`: {e}"))?;
+            let signed = if is_neg { -val } else { val };
+            return Ok(Value::Number(serde_json::Number::from(signed)));
+        }
+
+        let mut buf = String::with_capacity(24);
+        if is_neg {
+            buf.push('-');
+        }
+
+        let mut has_digits = false;
+        let mut has_dot = false;
+        let mut has_exp = false;
+
+        if self.peek() == Some(b'.') {
+            buf.push('0');
+        }
+
+        while matches!(self.peek(), Some(b'0'..=b'9' | b'_')) {
+            let b = self.bytes[self.pos];
+            if b != b'_' {
+                buf.push(b as char);
+                has_digits = true;
+            }
+            self.pos += 1;
+        }
+
+        if self.peek() == Some(b'.') {
+            has_dot = true;
+            buf.push('.');
+            self.pos += 1;
+            let mut frac_digits = false;
+            while self.pos < self.bytes.len()
+                && (self.bytes[self.pos].is_ascii_digit() || self.bytes[self.pos] == b'_')
+            {
+                let b = self.bytes[self.pos];
+                if b != b'_' {
+                    buf.push(b as char);
+                    has_digits = true;
+                    frac_digits = true;
+                }
+                self.pos += 1;
+            }
+            if !frac_digits {
+                buf.push('0');
+            }
+        }
+
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            has_exp = true;
+            buf.push('e');
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                buf.push(self.bytes[self.pos] as char);
+                self.pos += 1;
+            }
+            let mut exp_digits = false;
+            while self.pos < self.bytes.len()
+                && (self.bytes[self.pos].is_ascii_digit() || self.bytes[self.pos] == b'_')
+            {
+                let b = self.bytes[self.pos];
+                if b != b'_' {
+                    buf.push(b as char);
+                    exp_digits = true;
+                }
+                self.pos += 1;
+            }
+            if !exp_digits {
+                return Err(format!("Malformed exponent in JS number `{buf}`"));
+            }
+        }
+
+        if !has_digits {
+            return Err(format!("Expected numeric literal at byte {}", self.pos));
+        }
+
+        if !has_dot && !has_exp {
+            if let Ok(i) = buf.parse::<i64>() {
+                return Ok(Value::Number(serde_json::Number::from(i)));
+            }
+            if let Ok(u) = buf.parse::<u64>() {
+                return Ok(Value::Number(serde_json::Number::from(u)));
+            }
+        }
+
+        let f = buf
+            .parse::<f64>()
+            .map_err(|e| format!("Invalid JS float `{buf}`: {e}"))?;
+        Ok(serde_json::Number::from_f64(f)
+            .map(Value::Number)
+            .unwrap_or(Value::Null))
     }
 }
 
@@ -1543,5 +2499,246 @@ mod tests {
 
         // Calling seed_demo_if_empty again on non-empty vault is a no-op returning 0.
         assert_eq!(seed_demo_if_empty(&store).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_standalone_html_dashboard_lossless_migration() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = VaultCoordinator::open(&tmp.path().join("vault")).await.unwrap();
+
+        let (raw_png, data_uri) = make_base64_data_uri_png();
+        let expected_blob_hash = blake3::hash(&raw_png).to_hex().to_string();
+
+        let synthetic_html = format!(
+            r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Wardrobe Atelier — Maker's Synthetic Archive</title>
+  <script src="https://cdn.example.invalid/chart.umd.min.js"></script>
+  <style>
+    body {{ font-family: 'Georgia', serif; }}
+  </style>
+</head>
+<body>
+  <h1>Maker's Wardrobe &amp; Footwear</h1>
+  <!-- <script>const DEFAULT_ITEMS = [{{ id: 'commented-out' }}];</script> -->
+  <script>
+    (function () {{
+      const STORAGE_KEY = 'wardrobe_atelier_v1';
+      const TODAY_LABEL = 'Dec 8, 2026';
+      const escAttr = (s) => String(s).replace(/'/g, '&#39;');
+
+      /* Primary synthetic inventory payload with unquoted keys,
+         escaped apostrophes, comments, and trailing commas */
+      const DEFAULT_ITEMS = [
+        {{
+          id: 'synth-derby-01',
+          name: 'Maker\'s Benchmark Country Derby',
+          brand: 'Synthetic Heritage Shoemakers',
+          category: 'Footwear',
+          size: '9.5 D',
+          color: 'Chestnut Grain',
+          swatchHex: '#5C3822',
+          status: 'In Transit',
+          season: 'Fall / Winter',
+          price: 380.0,
+          retailPrice: 450.0,
+          shippingCost: 22.5,
+          dutyUsd: 14.0,
+          currency: 'USD',
+          wears: 2,
+          lastWorn: 'Dec 8, 2026',
+          favorite: true,
+          orderRef: 'SYNTH-ORD-701',
+          orderDate: '2026-12-01',
+          carrier: 'SampleParcel',
+          tracking: 'SYNTH-TRK-9001',
+          notes: ' Maker\'s storm welt with cedar trees & "ridgeway" sole. ',
+          careChecks: ['shoe-trees', 'condition-leather',], // trailing comma
+          image: '{data_uri}',
+        }},
+        {{
+          id: 'synth-oxford-02',
+          name: "Selvedge Cloth Button-Down",
+          brand: 'Atelier Sample Shirtmakers',
+          category: 'Shirts',
+          size: '15.5 / 34',
+          color: 'Classic Navy',
+          status: 'Owned',
+          season: 'All-Season',
+          price: 140,
+          currency: 'USD',
+          wears: 4,
+          lastWorn: null,
+          favorite: false,
+          orderRef: '',
+          tracking: undefined,
+          notes: "Unlined collar roll; tailor's chalk mark cleared.",
+          careChecks: ['collar-check'],
+          image: null,
+        }},
+      ];
+
+      const DEFAULT_SIZES = [
+        {{
+          id: 'synth-sz-trouser',
+          label: 'Tailored Trousers',
+          value: '34W \xD7 31L',
+          note: 'Maker\'s high-rise block',
+        }},
+        {{
+          id: 'synth-sz-footwear',
+          label: 'Welted Footwear',
+          value: 'US 9.5 D / UK 8.5 E',
+          note: 'Standard medium width',
+        }},
+      ];
+
+      const DEFAULT_OUTFITS = [
+        {{
+          id: 'synth-outfit-1',
+          name: 'Maker\'s Autumn Pairing',
+          topId: 'synth-oxford-02',
+          bottomId: null,
+          shoesId: 'synth-derby-01',
+        }},
+      ];
+
+      const lookup = (id) => DEFAULT_ITEMS.find((d) => d.id === id);
+      window.__atelierLookup = [lookup, escAttr, STORAGE_KEY];
+    }})();
+  </script>
+</body>
+</html>"#
+        );
+
+        let html_path = tmp.path().join("wardrobe_dashboard_synthetic.html");
+        std::fs::write(&html_path, synthetic_html.as_bytes()).unwrap();
+
+        let report = migrate_from_file(&store, &html_path)
+            .await
+            .expect("migrate standalone HTML dashboard");
+        assert!(report.migrated);
+        assert_eq!(report.items_migrated, 2);
+        assert_eq!(report.sizes_migrated, 2);
+        assert_eq!(report.outfits_migrated, 1);
+        assert_eq!(report.blobs_extracted, 1);
+
+        let derby = store.get_item("synth-derby-01").await.unwrap();
+        assert_eq!(derby.name, "Maker's Benchmark Country Derby");
+        assert_eq!(derby.status, GarmentStatus::InTransit);
+        assert_eq!(derby.shipment.order_ref, "SYNTH-ORD-701");
+        assert_eq!(derby.shipment.tracking, "SYNTH-TRK-9001");
+        assert_eq!(
+            derby.care.completed_task_ids,
+            vec!["shoe-trees".to_string(), "condition-leather".to_string()]
+        );
+        assert_eq!(derby.financials.price_minor, Some(38_000));
+        assert_eq!(derby.financials.shipping_minor, Some(2_250));
+        assert_eq!(derby.financials.duty_usd_minor, Some(1_400));
+        assert_eq!(derby.financials.computed_landed_minor, Some(41_650));
+        assert!(derby.notes.contains("Maker's storm welt"));
+        assert!(derby.notes.contains("\"ridgeway\""));
+        assert_eq!(derby.media.len(), 1);
+        assert_eq!(derby.media[0].blake3_hash, expected_blob_hash);
+        assert!(store
+            .resolve_blob_path(&expected_blob_hash, 256)
+            .unwrap()
+            .is_file());
+
+        let shirt = store.get_item("synth-oxford-02").await.unwrap();
+        assert_eq!(shirt.name, "Selvedge Cloth Button-Down");
+        assert_eq!(shirt.wear_count, 4);
+        assert!(shirt.media.is_empty());
+
+        let sizes = store.list_sizes().await.unwrap();
+        assert_eq!(sizes.len(), 2);
+        let tr = sizes.iter().find(|s| s.id == "synth-sz-trouser").unwrap();
+        assert_eq!(tr.value, "34W × 31L");
+        assert_eq!(tr.note, "Maker's high-rise block");
+        assert!((tr.waist_mm.unwrap() - 863.6).abs() < 0.2);
+        assert!((tr.inseam_mm.unwrap() - 787.4).abs() < 0.2);
+
+        let outfits = store.list_outfits().await.unwrap();
+        assert_eq!(outfits.len(), 1);
+        assert_eq!(outfits[0].name, "Maker's Autumn Pairing");
+        assert_eq!(outfits[0].layers.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_non_atelier_html_document_rejected_cleanly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = VaultCoordinator::open(&tmp.path().join("vault")).await.unwrap();
+
+        let plain_html = "<!DOCTYPE html><html><body><h1>Random Bookmark Page</h1></body></html>";
+        let err1 = migrate_from_json_str(&store, plain_html)
+            .await
+            .expect_err("non-atelier HTML without script must error");
+        assert!(matches!(err1, AtelierError::MigrationError { .. }));
+
+        let unrelated_js_html = r#"<!DOCTYPE html>
+<html><body><script>
+  const OTHER_APP_STATE = [{ id: '1', name: 'Not Wardrobe Atelier' }];
+</script></body></html>"#;
+        let err2 = migrate_from_json_str(&store, unrelated_js_html)
+            .await
+            .expect_err("non-atelier HTML without DEFAULT_ITEMS must error");
+        assert!(matches!(err2, AtelierError::MigrationError { .. }));
+        assert!(store.list_items().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "Manual local verification hook via ATELIER_VERIFY_HTML_PATH"]
+    async fn test_env_html_dashboard_full_ingest_verification() {
+        let Ok(path_str) = std::env::var("ATELIER_VERIFY_HTML_PATH") else {
+            return;
+        };
+        let src_path = PathBuf::from(path_str);
+        let tmp = tempfile::tempdir().unwrap();
+        let staged_input = tmp.path().join("dashboard_input.html");
+        std::fs::copy(&src_path, &staged_input).expect("stage input HTML in tempdir");
+
+        let vault_root = tmp.path().join("vault");
+        let store = VaultCoordinator::open(&vault_root).await.unwrap();
+
+        let t0 = std::time::Instant::now();
+        let report = migrate_from_file(&store, &staged_input)
+            .await
+            .expect("lossless HTML dashboard migration");
+        let elapsed = t0.elapsed();
+
+        assert!(report.migrated);
+        assert!(report.items_migrated > 0);
+
+        let items = store.list_items().await.unwrap();
+        let sizes = store.list_sizes().await.unwrap();
+        let outfits = store.list_outfits().await.unwrap();
+        let events = store.list_events(None).await.unwrap();
+
+        assert_eq!(items.len() as u32, report.items_migrated);
+        assert_eq!(sizes.len() as u32, report.sizes_migrated);
+        assert_eq!(outfits.len() as u32, report.outfits_migrated);
+
+        let mut verified_blobs = 0u32;
+        for item in &items {
+            for asset in &item.media {
+                assert!(store.resolve_blob_path(&asset.blake3_hash, 0).unwrap().is_file());
+                assert!(store.resolve_blob_path(&asset.blake3_hash, 256).unwrap().is_file());
+                assert!(store.resolve_blob_path(&asset.blake3_hash, 800).unwrap().is_file());
+                verified_blobs += 1;
+            }
+        }
+        assert_eq!(verified_blobs, report.blobs_extracted);
+
+        println!(
+            "VERIFIED_HTML_MIGRATION: items={} sizes={} outfits={} blobs={} events={} elapsed_ms={}",
+            report.items_migrated,
+            report.sizes_migrated,
+            report.outfits_migrated,
+            report.blobs_extracted,
+            events.len(),
+            elapsed.as_millis()
+        );
     }
 }

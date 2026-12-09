@@ -326,6 +326,155 @@ final class AtelierCoreBridgeTests: XCTestCase {
         XCTAssertFalse(postWearAnalytics.cpwLeaderboard.isEmpty)
     }
 
+    // MARK: - Standalone Wardrobe Atelier .html Dashboard Import & Non-Atelier HTML Rejection
+
+    func testStandaloneHtmlDashboardImportAndNonAtelierHtmlRejection() throws {
+        let tinyPngDataURI = try makeSolidImageDataURI(
+            width: 1,
+            height: 1,
+            color: NSColor(calibratedRed: 0.17, green: 0.26, blue: 0.39, alpha: 1.0),
+            fileType: .png
+        )
+
+        let standaloneHtml = """
+        <!DOCTYPE html>
+        <html lang="en">
+        <head><meta charset="utf-8"><title>Wardrobe Atelier Standalone Dashboard (Synthetic Fixture)</title></head>
+        <body>
+        <script>
+        const DEFAULT_ITEMS = [
+          {
+            id: 'html-synth-shirt',
+            name: 'Selvedge Chambray Workshirt (Sample)',
+            brand: 'Atelier Mercer (Sample)',
+            category: 'Shirts',
+            size: '15.5 / 34',
+            color: 'Indigo Chambray',
+            swatchHex: '#2B4263',
+            status: 'Owned',
+            season: 'All-Season',
+            price: 145.0,
+            retailPrice: 185.0,
+            currency: 'USD',
+            wears: 3,
+            lastWorn: 'Sample Entry',
+            favorite: true,
+            notes: 'Synthetic single-quoted JS fixture for standalone HTML import verification.',
+            careChecks: ['hang-dry'],
+            image: '\(tinyPngDataURI)',
+          },
+          {
+            id: 'html-synth-trousers',
+            name: 'Pleated Cavalry Twill Trousers (Sample)',
+            brand: 'Cotswold Tailors (Sample)',
+            category: 'Trousers',
+            size: '34 Regular',
+            color: 'Stone Twill',
+            swatchHex: '#8C8273',
+            status: 'Owned',
+            season: 'Fall / Winter',
+            price: 230.0,
+            currency: 'GBP',
+            wears: 2,
+            lastWorn: null,
+            favorite: false,
+            notes: 'Synthetic companion trouser fixture.',
+            careChecks: [],
+            image: null,
+          }
+        ];
+        const DEFAULT_SIZES = [
+          {
+            id: 'html-synth-size-shirt',
+            label: 'Tailored Shirts (Sample)',
+            value: '15.5 / 34',
+            note: 'Synthetic collar and sleeve benchmark',
+          }
+        ];
+        const DEFAULT_OUTFITS = [
+          {
+            id: 'html-synth-outfit-1',
+            name: 'Chambray & Cavalry Twill Pairing (Sample)',
+            topId: 'html-synth-shirt',
+            bottomId: 'html-synth-trousers',
+          }
+        ];
+        </script>
+        </body>
+        </html>
+        """
+
+        let engine = try AtelierVaultEngine.open(vaultRootDir: tempVaultURL.path)
+
+        // 1. Verify non-Atelier HTML throws an AtelierError and imports zero garbage items
+        let nonAtelierHtml = "<!DOCTYPE html><html><body>Hello</body></html>"
+        XCTAssertThrowsError(try engine.importV1JsonString(jsonPayload: nonAtelierHtml)) { error in
+            XCTAssertTrue(
+                error is AtelierError,
+                "Expected non-Atelier HTML document to throw AtelierError, got \(type(of: error)): \(error)"
+            )
+        }
+        XCTAssertTrue(
+            try engine.listItems().isEmpty,
+            "Non-Atelier HTML document must never import garbage items into the vault"
+        )
+
+        // 2. Verify standalone Wardrobe Atelier .html dashboard imports items, sizes, outfits & BLAKE3 media
+        let report = try engine.importV1JsonString(jsonPayload: standaloneHtml)
+        XCTAssertTrue(report.migrated)
+        XCTAssertEqual(report.itemsMigrated, 2)
+        XCTAssertEqual(report.sizesMigrated, 1)
+        XCTAssertEqual(report.outfitsMigrated, 1)
+        XCTAssertEqual(report.blobsExtracted, 1)
+
+        let items = try engine.listItems()
+        XCTAssertEqual(items.count, 2)
+
+        let shirt = try engine.getItem(itemId: "html-synth-shirt")
+        XCTAssertEqual(shirt.name, "Selvedge Chambray Workshirt (Sample)")
+        XCTAssertEqual(shirt.brand, "Atelier Mercer (Sample)")
+        XCTAssertEqual(shirt.category, .shirts)
+        XCTAssertEqual(shirt.status, .owned)
+        XCTAssertEqual(shirt.wearCount, 3)
+        XCTAssertTrue(shirt.favorite)
+        XCTAssertTrue(shirt.care.completedTaskIds.contains("hang-dry"))
+        XCTAssertEqual(shirt.media.count, 1)
+
+        let asset = shirt.media[0]
+        XCTAssertEqual(asset.blake3Hash.count, 64)
+        let resolvedBlobPath = try engine.resolveBlobPath(
+            blake3Hash: asset.blake3Hash,
+            preferredWidthPx: 256
+        )
+        let candidatePaths = [
+            resolvedBlobPath,
+            asset.originalPath,
+            tempVaultURL.appendingPathComponent(resolvedBlobPath).path,
+        ]
+        XCTAssertTrue(
+            candidatePaths.contains(where: { FileManager.default.fileExists(atPath: $0) }),
+            "Expected extracted BLAKE3 media blob from standalone HTML dashboard to exist on disk"
+        )
+
+        let trousers = try engine.getItem(itemId: "html-synth-trousers")
+        XCTAssertEqual(trousers.category, .trousers)
+        XCTAssertEqual(trousers.financials.currency, .gbp)
+        XCTAssertTrue(trousers.media.isEmpty)
+
+        let sizes = try engine.listSizes()
+        XCTAssertEqual(sizes.count, 1)
+        XCTAssertEqual(sizes[0].id, "html-synth-size-shirt")
+        XCTAssertEqual(sizes[0].value, "15.5 / 34")
+
+        let outfits = try engine.listOutfits()
+        XCTAssertEqual(outfits.count, 1)
+        XCTAssertEqual(outfits[0].id, "html-synth-outfit-1")
+        XCTAssertEqual(
+            Set(outfits[0].layers.map(\.itemId)),
+            Set(["html-synth-shirt", "html-synth-trousers"])
+        )
+    }
+
     // MARK: - Bundled Offline Variable Editorial Fonts
 
     func testBundledOfflineEditorialFontsPresentInAppResources() {

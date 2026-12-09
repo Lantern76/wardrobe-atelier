@@ -99,6 +99,7 @@ MANIFEST_FILES=(
   "$REPO_ROOT/atelier-core/Cargo.toml"
   "$REPO_ROOT/AtelierApp/project.yml"
   "$REPO_ROOT/package.json"
+  "$REPO_ROOT/legacy-v1/package.json"
 )
 
 for manifest in "${MANIFEST_FILES[@]}"; do

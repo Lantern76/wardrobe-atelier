@@ -143,7 +143,7 @@ public struct ClosetWorkspaceView: View {
                 Button {
                     store.isVaultSheetPresented = true
                 } label: {
-                    Label("Import Backup JSON / CSV", systemImage: "folder")
+                    Label("Import Backup / HTML / CSV", systemImage: "folder")
                         .font(AtelierTypography.bodySemibold)
                         .foregroundStyle(palette.canvas)
                         .padding(.horizontal, 16)
@@ -154,6 +154,7 @@ public struct ClosetWorkspaceView: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .help("Import a .atelier archive, standalone Wardrobe Atelier .html dashboard (preserving embedded photos), .json backup, or .csv spreadsheet.")
 
                 Button {
                     store.loadSampleDemoCloset()

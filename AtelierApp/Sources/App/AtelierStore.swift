@@ -1712,23 +1712,34 @@ public final class AtelierStore: ObservableObject {
     @discardableResult
     public func importRawPayload(_ rawText: String) -> Bool {
         guard let engine = engine else { return false }
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bomAndWhitespace = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}"))
+        let trimmed = rawText.trimmingCharacters(in: bomAndWhitespace)
         guard !trimmed.isEmpty else {
             presentToast("No content found to import")
             return false
         }
 
-        // 1. Try native Rust v1/v2 JSON backup importer first
-        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+        let isJsonLike = trimmed.hasPrefix("{") || trimmed.hasPrefix("[")
+        let isHtmlLike = trimmed.hasPrefix("<")
+        let hasAtelierDashboardScript = trimmed.range(of: "DEFAULT_ITEMS", options: .caseInsensitive) != nil
+            || trimmed.range(of: "DEFAULT_SIZES", options: .caseInsensitive) != nil
+            || trimmed.range(of: "DEFAULT_OUTFITS", options: .caseInsensitive) != nil
+
+        // 1. Try native Rust v1/v2 JSON, .atelier archive & standalone .html dashboard importer first
+        if isJsonLike || isHtmlLike || hasAtelierDashboardScript {
             if let report = try? engine.importV1JsonString(jsonPayload: trimmed),
                (report.migrated || report.itemsMigrated > 0 || report.sizesMigrated > 0 || report.outfitsMigrated > 0) {
                 reloadAllVaultState()
-                presentToast("Imported \(report.itemsMigrated) pieces, \(report.sizesMigrated) sizes, \(report.outfitsMigrated) outfits")
+                let photoSuffix = report.blobsExtracted > 0
+                    ? " · \(report.blobsExtracted) photo\(report.blobsExtracted == 1 ? "" : "s")"
+                    : ""
+                presentToast("Imported \(report.itemsMigrated) pieces, \(report.sizesMigrated) sizes, \(report.outfitsMigrated) outfits\(photoSuffix)")
                 Task { @MainActor [weak self] in await self?.indexAllMissingEmbeddings() }
                 return true
             }
             // Fallback JSON parser for plain JSON item arrays or custom v1 payloads
-            if let data = trimmed.data(using: .utf8),
+            if isJsonLike,
+               let data = trimmed.data(using: .utf8),
                let jsonObj = try? JSONSerialization.jsonObject(with: data) {
                 let importedCount = importParsedJsonFallback(jsonObj, using: engine)
                 if importedCount > 0 {
@@ -1737,6 +1748,15 @@ public final class AtelierStore: ObservableObject {
                     Task { @MainActor [weak self] in await self?.indexAllMissingEmbeddings() }
                     return true
                 }
+            }
+            // Safety guard: never allow HTML/XML or JS script payloads to fall through into the CSV row splitter
+            if isHtmlLike {
+                presentToast("Could not find Wardrobe Atelier items in HTML file")
+                return false
+            }
+            if hasAtelierDashboardScript {
+                presentToast("Could not parse Wardrobe Atelier items from script payload")
+                return false
             }
         }
 
@@ -1826,7 +1846,7 @@ public final class AtelierStore: ObservableObject {
             return true
         }
 
-        presentToast("Could not parse items — check JSON or CSV format")
+        presentToast("Could not parse items — check .atelier, .html, .json, or .csv format")
         return false
     }
 
@@ -1976,10 +1996,12 @@ public final class AtelierStore: ObservableObject {
     public func handleIncomingURL(_ url: URL) {
         if url.isFileURL {
             let ext = url.pathExtension.lowercased()
-            if ext == "atelier" || ext == "json" || ext == "csv" {
+            if ext == "atelier" || ext == "json" || ext == "html" || ext == "htm" || ext == "csv" {
                 let didScope = url.startAccessingSecurityScopedResource()
                 defer { if didScope { url.stopAccessingSecurityScopedResource() } }
-                if let payload = try? String(contentsOf: url, encoding: .utf8) {
+                let payload = (try? String(contentsOf: url, encoding: .utf8))
+                    ?? (try? String(contentsOf: url, encoding: .isoLatin1))
+                if let payload {
                     _ = importRawPayload(payload)
                 }
             }

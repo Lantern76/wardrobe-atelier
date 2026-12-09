@@ -3,17 +3,14 @@ use std::io::{BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
-use futures::TryStreamExt;
-use lancedb::DistanceType;
-use lancedb::arrow::arrow_array::{
+use arrow_array::{
     Array, ArrayRef, BooleanArray, FixedSizeListArray, Float32Array, Int64Array, ListArray,
     RecordBatch, StringArray, UInt32Array,
     builder::{Float32Builder, ListBuilder},
     types::Float32Type,
 };
-use lancedb::arrow::arrow_schema::{DataType, Field, Schema, SchemaRef};
-use lancedb::database::CreateTableMode;
-use lancedb::query::{ExecutableQuery, QueryBase, Select};
+use arrow_ipc::{reader::FileReader, writer::FileWriter};
+use arrow_schema::{DataType, Field, Schema, SchemaRef};
 use serde::{Deserialize, Serialize};
 
 use crate::schema::*;
@@ -185,12 +182,11 @@ impl WalJournal {
     }
 }
 
-/// Embedded LanceDB (`0.42.1`) multimodal store backed by structured Arrow tables
-/// (`items`, `events`, `sizes`, `outfits`) with an in-memory `RwLock` index cache and
-/// sub-millisecond crash-safe write-ahead journal (`wal.jsonl`).
+/// Embedded columnar Arrow IPC (`arrow-ipc` 59.2.0) multimodal store backed by structured Arrow
+/// tables (`items.arrow`, `events.arrow`, `sizes.arrow`, `outfits.arrow`) with an in-memory
+/// `RwLock` index cache and sub-millisecond crash-safe write-ahead journal (`wal.jsonl`).
 pub struct LanceVaultStore {
     pub db_dir: PathBuf,
-    conn: lancedb::Connection,
     cache: RwLock<MemoryVaultIndex>,
     wal: Mutex<WalJournal>,
     compact_lock: tokio::sync::Mutex<()>,
@@ -199,62 +195,14 @@ pub struct LanceVaultStore {
 impl LanceVaultStore {
     pub async fn open(db_dir: &Path) -> Result<Self, AtelierError> {
         std::fs::create_dir_all(db_dir).map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed creating LanceDB directory {}: {e}", db_dir.display()),
+            reason: format!("Failed creating vault Arrow directory {}: {e}", db_dir.display()),
         })?;
-
-        let db_uri = db_dir.to_str().ok_or_else(|| AtelierError::VaultError {
-            reason: format!("Non-UTF8 LanceDB directory path: {}", db_dir.display()),
-        })?;
-
-        let conn = lancedb::connect(db_uri)
-            .execute()
-            .await
-            .map_err(|e| AtelierError::VaultError {
-                reason: format!("Failed connecting to embedded LanceDB at {db_uri}: {e}"),
-            })?;
-
-        let existing_tables = conn
-            .table_names()
-            .execute()
-            .await
-            .map_err(|e| AtelierError::VaultError {
-                reason: format!("Failed listing LanceDB tables: {e}"),
-            })?;
-
-        let has_items = existing_tables.iter().any(|t| t == ITEMS_TABLE);
-        let has_events = existing_tables.iter().any(|t| t == EVENTS_TABLE);
-        let has_sizes = existing_tables.iter().any(|t| t == SIZES_TABLE);
-        let has_outfits = existing_tables.iter().any(|t| t == OUTFITS_TABLE);
 
         let (loaded_items, loaded_events, loaded_sizes, loaded_outfits) = futures::try_join!(
-            async {
-                if has_items {
-                    load_items_table(&conn).await
-                } else {
-                    Ok(Vec::new())
-                }
-            },
-            async {
-                if has_events {
-                    load_events_table(&conn).await
-                } else {
-                    Ok(Vec::new())
-                }
-            },
-            async {
-                if has_sizes {
-                    load_sizes_table(&conn).await
-                } else {
-                    Ok(Vec::new())
-                }
-            },
-            async {
-                if has_outfits {
-                    load_outfits_table(&conn).await
-                } else {
-                    Ok(Vec::new())
-                }
-            },
+            load_items_table(db_dir),
+            load_events_table(db_dir),
+            load_sizes_table(db_dir),
+            load_outfits_table(db_dir),
         )?;
 
         let mut index = MemoryVaultIndex::default();
@@ -277,7 +225,6 @@ impl LanceVaultStore {
 
         Ok(Self {
             db_dir: db_dir.to_path_buf(),
-            conn,
             cache: RwLock::new(index),
             wal: Mutex::new(wal),
             compact_lock: tokio::sync::Mutex::new(()),
@@ -440,8 +387,8 @@ impl LanceVaultStore {
             .collect())
     }
 
-    /// Executes a native LanceDB Arrow `FixedSizeList<Float32, 768>` vector cosine search directly
-    /// against the persisted `items` Lance table after flushing any uncommitted WAL records.
+    /// Executes a native Arrow IPC `FixedSizeList<Float32, 768>` vector cosine search directly
+    /// against the persisted `items.arrow` columnar table after flushing any uncommitted WAL records.
     pub async fn lancedb_vector_search_768(
         &self,
         query_768: &[f32],
@@ -450,40 +397,74 @@ impl LanceVaultStore {
         if query_768.len() != SIGLIP2_FIXED_DIM as usize || limit == 0 {
             return self.semantic_search(query_768, limit).await;
         }
+        let q_norm = l2_norm(query_768);
+        if q_norm <= f64::EPSILON || !q_norm.is_finite() {
+            return Ok(Vec::new());
+        }
+
         self.flush_to_lancedb().await?;
 
-        let table = self
-            .conn
-            .open_table(ITEMS_TABLE)
-            .execute()
-            .await
-            .map_err(|e| AtelierError::VaultError {
-                reason: format!("Failed opening LanceDB items table for vector search: {e}"),
-            })?;
+        let batches = read_arrow_ipc_batches(&self.db_dir, ITEMS_TABLE)?;
+        if batches.is_empty() {
+            return Ok(Vec::new());
+        }
 
-        let batches: Vec<RecordBatch> = table
-            .query()
-            .nearest_to(query_768)
-            .map_err(|e| AtelierError::VaultError {
-                reason: format!("Failed building LanceDB vector query: {e}"),
-            })?
-            .column("embedding_vec_768")
-            .distance_type(DistanceType::Cosine)
-            .only_if("embedding_vec_768 IS NOT NULL")
-            .select(Select::columns(&["record_json", "embedding_siglip2"]))
-            .limit(limit)
-            .execute()
-            .await
-            .map_err(|e| AtelierError::VaultError {
-                reason: format!("Failed executing LanceDB vector query: {e}"),
-            })?
-            .try_collect()
-            .await
-            .map_err(|e| AtelierError::VaultError {
-                reason: format!("Failed collecting LanceDB vector search results: {e}"),
-            })?;
+        let total_rows: usize = batches.iter().map(|b| b.num_rows()).sum();
+        let mut scored: Vec<(f64, &str, usize, usize)> = Vec::with_capacity(total_rows);
 
-        decode_items_from_batches(&batches)
+        for (batch_idx, batch) in batches.iter().enumerate() {
+            if batch.num_rows() == 0 {
+                continue;
+            }
+            let vec_col = batch
+                .column_by_name("embedding_vec_768")
+                .and_then(|c| c.as_any().downcast_ref::<FixedSizeListArray>())
+                .ok_or_else(|| AtelierError::VaultError {
+                    reason: "Missing `embedding_vec_768` column in items.arrow table".to_string(),
+                })?;
+            let id_col = batch
+                .column_by_name("id")
+                .and_then(|c| c.as_any().downcast_ref::<StringArray>())
+                .ok_or_else(|| AtelierError::VaultError {
+                    reason: "Missing `id` column in items.arrow table".to_string(),
+                })?;
+
+            for row in 0..batch.num_rows() {
+                if vec_col.is_null(row) {
+                    continue;
+                }
+                let child = vec_col.value(row);
+                let Some(f32_arr) = child.as_any().downcast_ref::<Float32Array>() else {
+                    continue;
+                };
+                if f32_arr.len() != SIGLIP2_FIXED_DIM as usize || f32_arr.null_count() > 0 {
+                    continue;
+                }
+                let emb = f32_arr.values();
+                let v_norm = l2_norm(emb);
+                if v_norm > f64::EPSILON && v_norm.is_finite() {
+                    let dot: f64 = query_768
+                        .iter()
+                        .zip(emb.iter())
+                        .map(|(&a, &b)| (a as f64) * (b as f64))
+                        .sum();
+                    let cosine = dot / (q_norm * v_norm);
+                    scored.push((cosine, id_col.value(row), batch_idx, row));
+                }
+            }
+        }
+
+        scored.sort_by(|(score_a, id_a, _, _), (score_b, id_b, _, _)| {
+            score_b
+                .total_cmp(score_a)
+                .then_with(|| id_a.cmp(id_b))
+        });
+
+        let mut results = Vec::with_capacity(scored.len().min(limit));
+        for (_, _, batch_idx, row) in scored.into_iter().take(limit) {
+            results.push(decode_item_row(&batches[batch_idx], row)?);
+        }
+        Ok(results)
     }
 
     pub async fn append_event(&self, event: WardrobeEventRecord) -> Result<(), AtelierError> {
@@ -720,28 +701,29 @@ impl LanceVaultStore {
         futures::try_join!(
             async {
                 if write_items {
-                    commit_items_table(&self.conn, snapshot_items.as_deref().unwrap_or(&[])).await
+                    commit_items_table(&self.db_dir, snapshot_items.as_deref().unwrap_or(&[])).await
                 } else {
                     Ok(())
                 }
             },
             async {
                 if write_events {
-                    commit_events_table(&self.conn, snapshot_events.as_deref().unwrap_or(&[])).await
+                    commit_events_table(&self.db_dir, snapshot_events.as_deref().unwrap_or(&[]))
+                        .await
                 } else {
                     Ok(())
                 }
             },
             async {
                 if write_sizes {
-                    commit_sizes_table(&self.conn, snapshot_sizes.as_deref().unwrap_or(&[])).await
+                    commit_sizes_table(&self.db_dir, snapshot_sizes.as_deref().unwrap_or(&[])).await
                 } else {
                     Ok(())
                 }
             },
             async {
                 if write_outfits {
-                    commit_outfits_table(&self.conn, snapshot_outfits.as_deref().unwrap_or(&[]))
+                    commit_outfits_table(&self.db_dir, snapshot_outfits.as_deref().unwrap_or(&[]))
                         .await
                 } else {
                     Ok(())
@@ -756,8 +738,8 @@ impl LanceVaultStore {
         Ok(())
     }
 
-    /// Flushes and compacts all dirty tables from memory + `wal.jsonl` into columnar LanceDB
-    /// Arrow `RecordBatch`es and truncates `wal.jsonl` when caught up.
+    /// Flushes and compacts all dirty tables from memory + `wal.jsonl` into columnar Arrow IPC
+    /// `RecordBatch` files (`*.arrow`) and truncates `wal.jsonl` when caught up.
     pub async fn flush_to_lancedb(&self) -> Result<(), AtelierError> {
         let _compact_guard = self.compact_lock.lock().await;
 
@@ -793,28 +775,28 @@ impl LanceVaultStore {
         futures::try_join!(
             async {
                 if let Some(ref rows) = items_opt {
-                    commit_items_table(&self.conn, rows).await
+                    commit_items_table(&self.db_dir, rows).await
                 } else {
                     Ok(())
                 }
             },
             async {
                 if let Some(ref rows) = events_opt {
-                    commit_events_table(&self.conn, rows).await
+                    commit_events_table(&self.db_dir, rows).await
                 } else {
                     Ok(())
                 }
             },
             async {
                 if let Some(ref rows) = sizes_opt {
-                    commit_sizes_table(&self.conn, rows).await
+                    commit_sizes_table(&self.db_dir, rows).await
                 } else {
                     Ok(())
                 }
             },
             async {
                 if let Some(ref rows) = outfits_opt {
-                    commit_outfits_table(&self.conn, rows).await
+                    commit_outfits_table(&self.db_dir, rows).await
                 } else {
                     Ok(())
                 }
@@ -1010,20 +992,126 @@ fn outfits_arrow_schema() -> SchemaRef {
     ]))
 }
 
-async fn commit_items_table(
-    conn: &lancedb::Connection,
-    items: &[ItemRecord],
+fn write_arrow_ipc_table(
+    db_dir: &Path,
+    table_name: &str,
+    schema: &Schema,
+    batch: Option<&RecordBatch>,
 ) -> Result<(), AtelierError> {
+    let target_path = db_dir.join(format!("{table_name}.arrow"));
+    let tmp_path = db_dir.join(format!("{table_name}.arrow.tmp"));
+
+    let write_res = (|| -> Result<(), AtelierError> {
+        let file = std::fs::File::create(&tmp_path).map_err(|e| AtelierError::VaultError {
+            reason: format!(
+                "Failed creating temporary Arrow IPC file {}: {e}",
+                tmp_path.display()
+            ),
+        })?;
+        let buf_writer = BufWriter::with_capacity(64 * 1024, file);
+        let mut writer =
+            FileWriter::try_new(buf_writer, schema).map_err(|e| AtelierError::VaultError {
+                reason: format!(
+                    "Failed initializing Arrow IPC FileWriter for {}: {e}",
+                    tmp_path.display()
+                ),
+            })?;
+
+        if let Some(record_batch) = batch {
+            if record_batch.num_rows() > 0 {
+                writer
+                    .write(record_batch)
+                    .map_err(|e| AtelierError::VaultError {
+                        reason: format!(
+                            "Failed writing RecordBatch to {}: {e}",
+                            tmp_path.display()
+                        ),
+                    })?;
+            }
+        }
+
+        writer.finish().map_err(|e| AtelierError::VaultError {
+            reason: format!(
+                "Failed finalizing Arrow IPC footer for {}: {e}",
+                tmp_path.display()
+            ),
+        })?;
+
+        let mut buf_writer = writer.into_inner().map_err(|e| AtelierError::VaultError {
+            reason: format!(
+                "Failed extracting writer buffer for {}: {e}",
+                tmp_path.display()
+            ),
+        })?;
+        buf_writer.flush().map_err(|e| AtelierError::VaultError {
+            reason: format!("Failed flushing Arrow IPC buffer {}: {e}", tmp_path.display()),
+        })?;
+        let file = buf_writer.into_inner().map_err(|e| AtelierError::VaultError {
+            reason: format!(
+                "Failed unwrapping underlying file for {}: {}",
+                tmp_path.display(),
+                e.error()
+            ),
+        })?;
+        file.sync_all().map_err(|e| AtelierError::VaultError {
+            reason: format!("Failed syncing Arrow IPC file {}: {e}", tmp_path.display()),
+        })?;
+        drop(file);
+
+        std::fs::rename(&tmp_path, &target_path).map_err(|e| AtelierError::VaultError {
+            reason: format!(
+                "Failed atomic rename {} -> {}: {e}",
+                tmp_path.display(),
+                target_path.display()
+            ),
+        })?;
+        Ok(())
+    })();
+
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    write_res
+}
+
+fn read_arrow_ipc_batches(
+    db_dir: &Path,
+    table_name: &str,
+) -> Result<Vec<RecordBatch>, AtelierError> {
+    let arrow_path = db_dir.join(format!("{table_name}.arrow"));
+    if !arrow_path.is_file() {
+        return Ok(Vec::new());
+    }
+
+    let file = std::fs::File::open(&arrow_path).map_err(|e| AtelierError::VaultError {
+        reason: format!("Failed opening Arrow IPC file {}: {e}", arrow_path.display()),
+    })?;
+    let reader = FileReader::try_new(BufReader::with_capacity(64 * 1024, file), None).map_err(
+        |e| AtelierError::VaultError {
+            reason: format!(
+                "Failed reading Arrow IPC header from {}: {e}",
+                arrow_path.display()
+            ),
+        },
+    )?;
+
+    let mut batches = Vec::with_capacity(reader.num_batches());
+    for batch_res in reader {
+        let batch = batch_res.map_err(|e| AtelierError::VaultError {
+            reason: format!(
+                "Failed decoding Arrow IPC RecordBatch from {}: {e}",
+                arrow_path.display()
+            ),
+        })?;
+        batches.push(batch);
+    }
+    Ok(batches)
+}
+
+async fn commit_items_table(db_dir: &Path, items: &[ItemRecord]) -> Result<(), AtelierError> {
     let schema = items_arrow_schema();
     if items.is_empty() {
-        conn.create_empty_table(ITEMS_TABLE, schema)
-            .mode(CreateTableMode::Overwrite)
-            .execute()
-            .await
-            .map_err(|e| AtelierError::VaultError {
-                reason: format!("Failed committing empty items LanceDB table: {e}"),
-            })?;
-        return Ok(());
+        return write_arrow_ipc_table(db_dir, ITEMS_TABLE, &schema, None);
     }
 
     let len = items.len();
@@ -1106,44 +1194,50 @@ async fn commit_items_table(
         Arc::new(StringArray::from(record_jsons)),
     ];
 
-    let batch = RecordBatch::try_new(schema, columns).map_err(|e| AtelierError::VaultError {
-        reason: format!("Failed building items Arrow RecordBatch: {e}"),
+    let batch = RecordBatch::try_new(schema.clone(), columns).map_err(|e| {
+        AtelierError::VaultError {
+            reason: format!("Failed building items Arrow RecordBatch: {e}"),
+        }
     })?;
 
-    conn.create_table(ITEMS_TABLE, batch)
-        .mode(CreateTableMode::Overwrite)
-        .execute()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed writing items RecordBatch to LanceDB: {e}"),
-        })?;
-    Ok(())
+    write_arrow_ipc_table(db_dir, ITEMS_TABLE, &schema, Some(&batch))
 }
 
-async fn load_items_table(conn: &lancedb::Connection) -> Result<Vec<ItemRecord>, AtelierError> {
-    let table = conn
-        .open_table(ITEMS_TABLE)
-        .execute()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed opening LanceDB items table: {e}"),
-        })?;
-
-    let batches: Vec<RecordBatch> = table
-        .query()
-        .select(Select::columns(&["record_json", "embedding_siglip2"]))
-        .execute()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed querying LanceDB items table: {e}"),
-        })?
-        .try_collect()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed streaming LanceDB items batches: {e}"),
-        })?;
-
+async fn load_items_table(db_dir: &Path) -> Result<Vec<ItemRecord>, AtelierError> {
+    let batches = read_arrow_ipc_batches(db_dir, ITEMS_TABLE)?;
     decode_items_from_batches(&batches)
+}
+
+fn decode_item_row(batch: &RecordBatch, row: usize) -> Result<ItemRecord, AtelierError> {
+    let json_col = batch
+        .column_by_name("record_json")
+        .and_then(|c| c.as_any().downcast_ref::<StringArray>())
+        .ok_or_else(|| AtelierError::VaultError {
+            reason: "Missing `record_json` column in items.arrow table".to_string(),
+        })?;
+    let emb_col = batch
+        .column_by_name("embedding_siglip2")
+        .and_then(|c| c.as_any().downcast_ref::<ListArray>());
+
+    let mut item: ItemRecord =
+        serde_json::from_str(json_col.value(row)).map_err(|e| AtelierError::VaultError {
+            reason: format!("Failed decoding ItemRecord JSON from items.arrow: {e}"),
+        })?;
+
+    if let Some(list_arr) = emb_col {
+        if !list_arr.is_null(row) {
+            let child = list_arr.value(row);
+            if let Some(f32_arr) = child.as_any().downcast_ref::<Float32Array>() {
+                if f32_arr.null_count() == 0 {
+                    item.embedding_siglip2 = Some(f32_arr.values().to_vec());
+                } else {
+                    let vec: Vec<f32> = (0..f32_arr.len()).map(|i| f32_arr.value(i)).collect();
+                    item.embedding_siglip2 = Some(vec);
+                }
+            }
+        }
+    }
+    Ok(item)
 }
 
 fn decode_items_from_batches(batches: &[RecordBatch]) -> Result<Vec<ItemRecord>, AtelierError> {
@@ -1151,42 +1245,8 @@ fn decode_items_from_batches(batches: &[RecordBatch]) -> Result<Vec<ItemRecord>,
     let mut items = Vec::with_capacity(total_rows);
 
     for batch in batches {
-        if batch.num_rows() == 0 {
-            continue;
-        }
-        let json_col = batch
-            .column_by_name("record_json")
-            .and_then(|c| c.as_any().downcast_ref::<StringArray>())
-            .ok_or_else(|| AtelierError::VaultError {
-                reason: "Missing `record_json` column in LanceDB items table".to_string(),
-            })?;
-        let emb_col = batch
-            .column_by_name("embedding_siglip2")
-            .and_then(|c| c.as_any().downcast_ref::<ListArray>());
-
         for row in 0..batch.num_rows() {
-            let mut item: ItemRecord =
-                serde_json::from_str(json_col.value(row)).map_err(|e| {
-                    AtelierError::VaultError {
-                        reason: format!("Failed decoding ItemRecord JSON from LanceDB: {e}"),
-                    }
-                })?;
-
-            if let Some(list_arr) = emb_col {
-                if !list_arr.is_null(row) {
-                    let child = list_arr.value(row);
-                    if let Some(f32_arr) = child.as_any().downcast_ref::<Float32Array>() {
-                        if f32_arr.null_count() == 0 {
-                            item.embedding_siglip2 = Some(f32_arr.values().to_vec());
-                        } else {
-                            let vec: Vec<f32> =
-                                (0..f32_arr.len()).map(|i| f32_arr.value(i)).collect();
-                            item.embedding_siglip2 = Some(vec);
-                        }
-                    }
-                }
-            }
-            items.push(item);
+            items.push(decode_item_row(batch, row)?);
         }
     }
 
@@ -1213,19 +1273,12 @@ fn weather_from_str(s: &str) -> Option<WeatherExposure> {
 }
 
 async fn commit_events_table(
-    conn: &lancedb::Connection,
+    db_dir: &Path,
     events: &[WardrobeEventRecord],
 ) -> Result<(), AtelierError> {
     let schema = events_arrow_schema();
     if events.is_empty() {
-        conn.create_empty_table(EVENTS_TABLE, schema)
-            .mode(CreateTableMode::Overwrite)
-            .execute()
-            .await
-            .map_err(|e| AtelierError::VaultError {
-                reason: format!("Failed committing empty events LanceDB table: {e}"),
-            })?;
-        return Ok(());
+        return write_arrow_ipc_table(db_dir, EVENTS_TABLE, &schema, None);
     }
 
     let len = events.len();
@@ -1257,44 +1310,17 @@ async fn commit_events_table(
         Arc::new(StringArray::from(payloads)),
     ];
 
-    let batch = RecordBatch::try_new(schema, columns).map_err(|e| AtelierError::VaultError {
-        reason: format!("Failed building events Arrow RecordBatch: {e}"),
+    let batch = RecordBatch::try_new(schema.clone(), columns).map_err(|e| {
+        AtelierError::VaultError {
+            reason: format!("Failed building events Arrow RecordBatch: {e}"),
+        }
     })?;
 
-    conn.create_table(EVENTS_TABLE, batch)
-        .mode(CreateTableMode::Overwrite)
-        .execute()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed writing events RecordBatch to LanceDB: {e}"),
-        })?;
-    Ok(())
+    write_arrow_ipc_table(db_dir, EVENTS_TABLE, &schema, Some(&batch))
 }
 
-async fn load_events_table(
-    conn: &lancedb::Connection,
-) -> Result<Vec<WardrobeEventRecord>, AtelierError> {
-    let table = conn
-        .open_table(EVENTS_TABLE)
-        .execute()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed opening LanceDB events table: {e}"),
-        })?;
-
-    let batches: Vec<RecordBatch> = table
-        .query()
-        .execute()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed querying LanceDB events table: {e}"),
-        })?
-        .try_collect()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed streaming LanceDB events batches: {e}"),
-        })?;
-
+async fn load_events_table(db_dir: &Path) -> Result<Vec<WardrobeEventRecord>, AtelierError> {
+    let batches = read_arrow_ipc_batches(db_dir, EVENTS_TABLE)?;
     let total_rows: usize = batches.iter().map(|b| b.num_rows()).sum();
     let mut events = Vec::with_capacity(total_rows);
 
@@ -1365,20 +1391,10 @@ async fn load_events_table(
     Ok(events)
 }
 
-async fn commit_sizes_table(
-    conn: &lancedb::Connection,
-    sizes: &[SizingProfile],
-) -> Result<(), AtelierError> {
+async fn commit_sizes_table(db_dir: &Path, sizes: &[SizingProfile]) -> Result<(), AtelierError> {
     let schema = sizes_arrow_schema();
     if sizes.is_empty() {
-        conn.create_empty_table(SIZES_TABLE, schema)
-            .mode(CreateTableMode::Overwrite)
-            .execute()
-            .await
-            .map_err(|e| AtelierError::VaultError {
-                reason: format!("Failed committing empty sizes LanceDB table: {e}"),
-            })?;
-        return Ok(());
+        return write_arrow_ipc_table(db_dir, SIZES_TABLE, &schema, None);
     }
 
     let len = sizes.len();
@@ -1401,7 +1417,7 @@ async fn commit_sizes_table(
     }
 
     let batch = RecordBatch::try_new(
-        schema,
+        schema.clone(),
         vec![
             Arc::new(StringArray::from(ids)),
             Arc::new(StringArray::from(labels)),
@@ -1414,39 +1430,11 @@ async fn commit_sizes_table(
         reason: format!("Failed building sizes Arrow RecordBatch: {e}"),
     })?;
 
-    conn.create_table(SIZES_TABLE, batch)
-        .mode(CreateTableMode::Overwrite)
-        .execute()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed writing sizes RecordBatch to LanceDB: {e}"),
-        })?;
-    Ok(())
+    write_arrow_ipc_table(db_dir, SIZES_TABLE, &schema, Some(&batch))
 }
 
-async fn load_sizes_table(conn: &lancedb::Connection) -> Result<Vec<SizingProfile>, AtelierError> {
-    let table = conn
-        .open_table(SIZES_TABLE)
-        .execute()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed opening LanceDB sizes table: {e}"),
-        })?;
-
-    let batches: Vec<RecordBatch> = table
-        .query()
-        .select(Select::columns(&["record_json"]))
-        .execute()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed querying LanceDB sizes table: {e}"),
-        })?
-        .try_collect()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed streaming LanceDB sizes batches: {e}"),
-        })?;
-
+async fn load_sizes_table(db_dir: &Path) -> Result<Vec<SizingProfile>, AtelierError> {
+    let batches = read_arrow_ipc_batches(db_dir, SIZES_TABLE)?;
     let mut out = Vec::new();
     for batch in batches {
         if batch.num_rows() == 0 {
@@ -1470,19 +1458,12 @@ async fn load_sizes_table(conn: &lancedb::Connection) -> Result<Vec<SizingProfil
 }
 
 async fn commit_outfits_table(
-    conn: &lancedb::Connection,
+    db_dir: &Path,
     outfits: &[SpatialOutfit],
 ) -> Result<(), AtelierError> {
     let schema = outfits_arrow_schema();
     if outfits.is_empty() {
-        conn.create_empty_table(OUTFITS_TABLE, schema)
-            .mode(CreateTableMode::Overwrite)
-            .execute()
-            .await
-            .map_err(|e| AtelierError::VaultError {
-                reason: format!("Failed committing empty outfits LanceDB table: {e}"),
-            })?;
-        return Ok(());
+        return write_arrow_ipc_table(db_dir, OUTFITS_TABLE, &schema, None);
     }
 
     let len = outfits.len();
@@ -1507,7 +1488,7 @@ async fn commit_outfits_table(
     }
 
     let batch = RecordBatch::try_new(
-        schema,
+        schema.clone(),
         vec![
             Arc::new(StringArray::from(ids)),
             Arc::new(StringArray::from(names)),
@@ -1521,39 +1502,11 @@ async fn commit_outfits_table(
         reason: format!("Failed building outfits Arrow RecordBatch: {e}"),
     })?;
 
-    conn.create_table(OUTFITS_TABLE, batch)
-        .mode(CreateTableMode::Overwrite)
-        .execute()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed writing outfits RecordBatch to LanceDB: {e}"),
-        })?;
-    Ok(())
+    write_arrow_ipc_table(db_dir, OUTFITS_TABLE, &schema, Some(&batch))
 }
 
-async fn load_outfits_table(conn: &lancedb::Connection) -> Result<Vec<SpatialOutfit>, AtelierError> {
-    let table = conn
-        .open_table(OUTFITS_TABLE)
-        .execute()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed opening LanceDB outfits table: {e}"),
-        })?;
-
-    let batches: Vec<RecordBatch> = table
-        .query()
-        .select(Select::columns(&["record_json"]))
-        .execute()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed querying LanceDB outfits table: {e}"),
-        })?
-        .try_collect()
-        .await
-        .map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed streaming LanceDB outfits batches: {e}"),
-        })?;
-
+async fn load_outfits_table(db_dir: &Path) -> Result<Vec<SpatialOutfit>, AtelierError> {
+    let batches = read_arrow_ipc_batches(db_dir, OUTFITS_TABLE)?;
     let mut out = Vec::new();
     for batch in batches {
         if batch.num_rows() == 0 {

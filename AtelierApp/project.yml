@@ -100,6 +100,9 @@ targets:
         COMBINE_HIDPI_IMAGES: YES
       configs:
         Release:
+          SWIFT_OPTIMIZATION_LEVEL: "-Osize"
+          DEAD_CODE_STRIPPING: YES
+          STRIP_INSTALLED_PRODUCT: YES
           OTHER_LDFLAGS:
             - "$(inherited)"
             - "-Wl,-dead_strip"
@@ -126,6 +129,15 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: ../AtelierQuickLook/AtelierQuickLook.entitlements
         SKIP_INSTALL: YES
+      configs:
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: "-Osize"
+          DEAD_CODE_STRIPPING: YES
+          STRIP_INSTALLED_PRODUCT: YES
+          STRIP_STYLE: non-global
+          OTHER_LDFLAGS:
+            - "$(inherited)"
+            - "-Wl,-dead_strip"
 
   AtelierAppTests:
     type: bundle.unit-test

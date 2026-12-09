@@ -15,8 +15,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
 uniffi = { version = "0.33.0" }
-lancedb = { version = "0.42.1", default-features = false }
 arrow-array = { version = "59.2.0", default-features = false }
+arrow-ipc = { version = "59.2.0", default-features = false }
 arrow-schema = { version = "59.2.0", default-features = false }
 futures = "0.3"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "fs", "time", "net", "io-util"] }
@@ -45,7 +45,8 @@ typst-pdf = "0.15.1"
 tempfile = "3.14"
 
 [profile.release]
-opt-level = "s"
-codegen-units = 16
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
 strip = "symbols"
 panic = "unwind"
