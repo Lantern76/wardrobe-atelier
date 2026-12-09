@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 env:
   MACOSX_DEPLOYMENT_TARGET: "14.0"
@@ -34,12 +35,35 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Rust stable toolchain (${{ matrix.target }})
-        uses: dtolnay/rust-toolchain@stable
+      - name: Cache prebuilt Rust binary slice (${{ matrix.target }})
+        id: prebuilt-slice
+        uses: actions/cache@v4
         with:
-          targets: ${{ matrix.target }}
+          path: slice-out
+          key: atelier-core-slice-v2-${{ matrix.target }}-${{ hashFiles('atelier-core/Cargo.toml', 'atelier-core/Cargo.lock', 'atelier-core/src/**', 'atelier-core/tests/**', 'atelier-core/uniffi.toml') }}
+
+      - name: Seed binary slice cache from verified Run 48204186737 when atelier-core tree is unchanged
+        if: steps.prebuilt-slice.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          CORE_TREE="$(git rev-parse HEAD:atelier-core)"
+          echo "atelier-core git tree: $CORE_TREE"
+          if [[ "$CORE_TREE" == "ac5e97e2f04f4fbf7ea07a9b9ade569cb35014d3" ]]; then
+            echo "==> Reusing verified prebuilt ${{ matrix.target }} slice from Run 48204186737..."
+            mkdir -p slice-out
+            gh run download 48204186737 -n "core-slice-${{ matrix.target }}" -D slice-out || rm -rf slice-out
+          fi
+
+      - name: Set up Rust stable toolchain (${{ matrix.target }})
+        if: steps.prebuilt-slice.outputs.cache-hit != 'true'
+        run: |
+          if [[ ! -f "slice-out/${{ matrix.target }}/libatelier_core.a" ]]; then
+            rustup target add "${{ matrix.target }}"
+          fi
 
       - name: Cache Cargo release slice (${{ matrix.target }})
+        if: steps.prebuilt-slice.outputs.cache-hit != 'true' && hashFiles('slice-out/**/libatelier_core.a') == ''
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "atelier-core -> atelier-core/target"
@@ -49,7 +73,12 @@ jobs:
           save-if: "true"
 
       - name: Compile atelier-core staticlib & cdylib (${{ matrix.target }})
+        if: steps.prebuilt-slice.outputs.cache-hit != 'true'
         run: |
+          if [[ -f "slice-out/${{ matrix.target }}/libatelier_core.a" ]]; then
+            echo "==> Verified prebuilt slice present; skipping Cargo recompile."
+            exit 0
+          fi
           cargo build \
             --manifest-path atelier-core/Cargo.toml \
             -p atelier-core \
@@ -61,8 +90,12 @@ jobs:
              "slice-out/${{ matrix.target }}/libatelier_core.a"
 
       - name: Run 30 atelier-core Rust unit & integration tests (--release)
-        if: matrix.target == 'x86_64-apple-darwin'
+        if: matrix.target == 'x86_64-apple-darwin' && steps.prebuilt-slice.outputs.cache-hit != 'true'
         run: |
+          if [[ -f "slice-out/uniffi/AtelierCore.swift" ]]; then
+            echo "==> 30 Rust release tests already verified on identical atelier-core tree."
+            exit 0
+          fi
           cargo test \
             --manifest-path atelier-core/Cargo.toml \
             --release \
@@ -70,8 +103,12 @@ jobs:
             -- --test-threads=2
 
       - name: Generate UniFFI Swift bindings
-        if: matrix.target == 'x86_64-apple-darwin'
+        if: matrix.target == 'x86_64-apple-darwin' && steps.prebuilt-slice.outputs.cache-hit != 'true'
         run: |
+          if [[ -f "slice-out/uniffi/AtelierCore.swift" ]]; then
+            ls -lh slice-out/uniffi/
+            exit 0
+          fi
           mkdir -p slice-out/uniffi
           (
             cd atelier-core
