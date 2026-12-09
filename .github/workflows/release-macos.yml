@@ -21,30 +21,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test-atelier-core:
-    name: Rust Core Tests (LanceDB, APFS, QUIC E2EE, Typst PDF/A)
-    runs-on: macos-15-intel
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo test artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "atelier-core -> atelier-core/target"
-          shared-key: "macos-test-core"
-          cache-all-crates: true
-          cache-targets: true
-          save-if: "true"
-
-      - name: Run 30 atelier-core Rust unit & integration tests
-        run: cargo test --manifest-path atelier-core/Cargo.toml
-
   build-core-slice:
-    name: Build Rust Core (${{ matrix.target }})
+    name: Build & Test Rust Core (${{ matrix.target }})
     runs-on: macos-15-intel
     strategy:
       fail-fast: true
@@ -82,6 +60,15 @@ jobs:
           cp "atelier-core/target/${{ matrix.target }}/release/libatelier_core.a" \
              "slice-out/${{ matrix.target }}/libatelier_core.a"
 
+      - name: Run 30 atelier-core Rust unit & integration tests (--release)
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: |
+          cargo test \
+            --manifest-path atelier-core/Cargo.toml \
+            --release \
+            --target x86_64-apple-darwin \
+            -- --test-threads=2
+
       - name: Generate UniFFI Swift bindings
         if: matrix.target == 'x86_64-apple-darwin'
         run: |
@@ -107,7 +94,6 @@ jobs:
   package-and-verify-macos:
     name: Assemble XCFramework, Build Universal2 .app, XCTest & Package .dmg
     needs:
-      - test-atelier-core
       - build-core-slice
     runs-on: macos-15-intel
     steps:

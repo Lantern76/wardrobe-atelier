@@ -1799,13 +1799,14 @@ mod tests {
         store.upsert_item(target).await.unwrap();
         let write_elapsed = t_write.elapsed();
 
+        let write_budget_us: u128 = if cfg!(debug_assertions) { 25_000 } else { 2_000 };
         assert!(
-            write_elapsed.as_micros() < 5_000,
+            write_elapsed.as_micros() < write_budget_us,
             "Expected sub-millisecond wear write, took {write_elapsed:?}"
         );
-        // Even in unoptimized debug test profile, cold open should be very fast (< 150ms debug, < 50ms release).
+        let open_budget_ms: u128 = if cfg!(debug_assertions) { 1_500 } else { 50 };
         assert!(
-            open_elapsed.as_millis() < 250,
+            open_elapsed.as_millis() < open_budget_ms,
             "Cold open of 1,000 items took unexpectedly long: {open_elapsed:?}"
         );
     }
