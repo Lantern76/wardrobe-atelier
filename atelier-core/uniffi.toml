@@ -1,0 +1,5 @@
+[bindings.swift]
+module_name = "AtelierCore"
+ffi_module_name = "atelier_coreFFI"
+ffi_module_filename = "atelier_coreFFI"
+generate_immutable_records = false

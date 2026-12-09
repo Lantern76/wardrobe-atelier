@@ -3,6 +3,21 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/
+atelier-core/target/
+AtelierApp/*.xcodeproj
+AtelierApp/Generated/
+AtelierApp/*.xcframework
+AtelierApp/build/
+build/
+release-assets/
+*.dmg
+
+# Never commit AI model weights (Tier 1 / Tier 2 are opt-in in-app downloads only)
+*.safetensors
+*.gguf
+*.onnx
+*.mlmodelc
+*.mlx
 
 # macOS & OS artifacts
 .DS_Store
