@@ -98,6 +98,12 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_ENTITLEMENTS: AtelierApp.entitlements
         COMBINE_HIDPI_IMAGES: YES
+      configs:
+        Release:
+          OTHER_LDFLAGS:
+            - "$(inherited)"
+            - "-Wl,-dead_strip"
+            - "-Wl,-no_exported_symbols"
 
   AtelierQuickLook:
     type: app-extension

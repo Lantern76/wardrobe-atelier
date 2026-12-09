@@ -33,19 +33,24 @@ if [[ ! -f "$DMG_PATH" ]]; then
   exit 1
 fi
 
-DMG_BYTES="$(file_size_bytes "$DMG_PATH")"
-DMG_MB="$(awk -v b="$DMG_BYTES" 'BEGIN { printf "%.2f", b / (1024.0 * 1024.0) }')"
+DMG_DIR="$(dirname "$DMG_PATH")"
+for dmg_candidate in "$DMG_DIR"/*.dmg; do
+  [[ -f "$dmg_candidate" ]] || continue
+  CAND_NAME="$(basename "$dmg_candidate")"
+  DMG_BYTES="$(file_size_bytes "$dmg_candidate")"
+  DMG_MB="$(awk -v b="$DMG_BYTES" 'BEGIN { printf "%.2f", b / (1024.0 * 1024.0) }')"
 
-echo "[Guardrail 1] DMG Size: ${DMG_MB} MB (${DMG_BYTES} bytes) | Target: <= 45.00 MB | Hard Gate: <= 50.00 MB (${HARD_LIMIT_BYTES} bytes)"
+  echo "[Guardrail 1] ${CAND_NAME} Size: ${DMG_MB} MB (${DMG_BYTES} bytes) | Target: <= 45.00 MB | Hard Gate: <= 50.00 MB (${HARD_LIMIT_BYTES} bytes)"
 
-if (( DMG_BYTES > HARD_LIMIT_BYTES )); then
-  echo "FAIL [Guardrail 1]: Wardrobe-Atelier-v2-macOS.dmg (${DMG_MB} MB / ${DMG_BYTES} bytes) EXCEEDS 50 MB HARD CI FAIL GATE!" >&2
-  exit 1
-elif (( DMG_BYTES > TARGET_LIMIT_BYTES )); then
-  echo "WARN [Guardrail 1]: DMG (${DMG_MB} MB) exceeds 45.00 MB target budget, though within 50.00 MB hard gate."
-else
-  echo "PASS [Guardrail 1]: DMG (${DMG_MB} MB) is well under the 45.00 MB target budget."
-fi
+  if (( DMG_BYTES > HARD_LIMIT_BYTES )); then
+    echo "FAIL [Guardrail 1]: ${CAND_NAME} (${DMG_MB} MB / ${DMG_BYTES} bytes) EXCEEDS 50 MB HARD CI FAIL GATE!" >&2
+    exit 1
+  elif (( DMG_BYTES > TARGET_LIMIT_BYTES )); then
+    echo "WARN [Guardrail 1]: ${CAND_NAME} (${DMG_MB} MB) exceeds 45.00 MB target budget, though within 50.00 MB hard gate."
+  else
+    echo "PASS [Guardrail 1]: ${CAND_NAME} (${DMG_MB} MB) is well under the 45.00 MB target budget."
+  fi
+done
 
 # ------------------------------------------------------------------------------
 # 2. Zero Bundled AI Model Weights (.safetensors, .gguf, .onnx, .mlx, .mlmodelc)

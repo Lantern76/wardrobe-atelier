@@ -67,8 +67,10 @@ sign_app_bundle() {
 strip_app_bundle() {
   local bundle="$1"
   if command -v strip >/dev/null 2>&1; then
-    echo "==> Stripping non-global Mach-O symbol tables in $(basename "$bundle")..."
-    strip -S -x "$bundle/Contents/MacOS/Wardrobe Atelier"
+    echo "==> Stripping Mach-O symbol tables in $(basename "$bundle")..."
+    ls -lh "$bundle/Contents/MacOS/Wardrobe Atelier"
+    strip -u -r "$bundle/Contents/MacOS/Wardrobe Atelier" || strip -S -x "$bundle/Contents/MacOS/Wardrobe Atelier"
+    ls -lh "$bundle/Contents/MacOS/Wardrobe Atelier"
     local ql_bin="$bundle/Contents/PlugIns/AtelierQuickLook.appex/Contents/MacOS/AtelierQuickLook"
     if [[ -f "$ql_bin" ]]; then
       strip -S -x "$ql_bin"
