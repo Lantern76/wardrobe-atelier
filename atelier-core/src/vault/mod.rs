@@ -120,7 +120,9 @@ impl VaultCoordinator {
     }
 
     pub async fn export_json_backup(&self, target_path: &Path) -> Result<String, AtelierError> {
-        self.db.export_json_backup(target_path).await
+        self.db
+            .export_json_backup(target_path, Some(&self.blobs))
+            .await
     }
 
     pub async fn bulk_upsert(

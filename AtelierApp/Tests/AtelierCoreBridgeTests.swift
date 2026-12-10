@@ -475,6 +475,122 @@ final class AtelierCoreBridgeTests: XCTestCase {
         )
     }
 
+    func testV2AtelierArchiveExportAndCrossVaultImportPreservesFieldsAndBlobs() throws {
+        let vaultA = tempVaultURL.appendingPathComponent("vault-a", isDirectory: true)
+        let vaultB = tempVaultURL.appendingPathComponent("vault-b", isDirectory: true)
+        try FileManager.default.createDirectory(at: vaultA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: vaultB, withIntermediateDirectories: true)
+
+        let engineA = try AtelierVaultEngine.open(vaultRootDir: vaultA.path)
+        let photoDataURI = try makeSolidImageDataURI(
+            width: 32,
+            height: 32,
+            color: NSColor(srgbRed: 0.36, green: 0.22, blue: 0.14, alpha: 1.0),
+            fileType: .png
+        )
+
+        let seedPayload = """
+        {
+          "version": 2,
+          "items": [
+            {
+              "id": "v2-rt-boot",
+              "name": "Coniston Tan Scotch Grain",
+              "brand": "Crockett & Jones",
+              "category": "Footwear",
+              "size": "UK 8.5 E (325 Last)",
+              "color": "Tan Scotch Grain",
+              "swatchHex": "#5C3822",
+              "status": "Owned",
+              "season": "Fall / Winter",
+              "price": 560.0,
+              "retailPrice": 650.0,
+              "shippingCost": 25.0,
+              "dutyUsd": 32.5,
+              "currency": "GBP",
+              "wears": 5,
+              "favorite": true,
+              "orderRef": "CJ-7788",
+              "carrier": "DHL Express",
+              "notes": "325 last benchmark.",
+              "careChecks": ["shoe-trees"],
+              "image": "\(photoDataURI)"
+            },
+            {
+              "id": "v2-rt-transit",
+              "name": "Incoming Flannel Trousers",
+              "brand": "Rota",
+              "category": "Trousers",
+              "size": "50 EU",
+              "status": "In Transit",
+              "price": 410.0,
+              "currency": "EUR",
+              "wears": 0
+            }
+          ],
+          "sizes": [
+            {
+              "id": "v2-rt-sz",
+              "label": "C&J 325",
+              "value": "UK 8.5 E",
+              "note": "Ideal instep volume"
+            }
+          ],
+          "outfits": [
+            {
+              "id": "v2-rt-outfit",
+              "name": "Autumn Arrival Pairing",
+              "bottomId": "v2-rt-transit",
+              "shoesId": "v2-rt-boot"
+            }
+          ]
+        }
+        """
+
+        _ = try engineA.importV1JsonString(jsonPayload: seedPayload)
+
+        // Logging outfit wear must only increment the Owned boot, never the In Transit trousers.
+        let wornPieces = try engineA.logOutfitWear(
+            outfitId: "v2-rt-outfit",
+            weather: .clear,
+            timestampMs: 1_796_731_200_000
+        )
+        XCTAssertEqual(wornPieces.count, 1)
+        XCTAssertEqual(wornPieces[0].id, "v2-rt-boot")
+        XCTAssertEqual(wornPieces[0].wearCount, 6)
+        XCTAssertEqual(try engineA.getItem(itemId: "v2-rt-transit").wearCount, 0)
+
+        let archiveURL = tempVaultURL.appendingPathComponent("roundtrip_v2.atelier")
+        _ = try engineA.exportVaultJsonBackup(targetPath: archiveURL.path)
+        let exportedArchive = try String(contentsOf: archiveURL, encoding: .utf8)
+
+        // Delete Vault A completely to prove media blobs are self-contained inside the .atelier archive.
+        try FileManager.default.removeItem(at: vaultA)
+
+        let engineB = try AtelierVaultEngine.open(vaultRootDir: vaultB.path)
+        let importReport = try engineB.importV1JsonString(jsonPayload: exportedArchive)
+        XCTAssertTrue(importReport.migrated)
+        XCTAssertEqual(importReport.itemsMigrated, 2)
+        XCTAssertEqual(importReport.sizesMigrated, 1)
+        XCTAssertEqual(importReport.outfitsMigrated, 1)
+        XCTAssertEqual(importReport.blobsExtracted, 1)
+
+        let restoredBoot = try engineB.getItem(itemId: "v2-rt-boot")
+        XCTAssertEqual(restoredBoot.sizeLabel, "UK 8.5 E (325 Last)")
+        XCTAssertEqual(restoredBoot.wearCount, 6)
+        XCTAssertEqual(restoredBoot.financials.currency, .gbp)
+        XCTAssertEqual(restoredBoot.financials.priceMinor, 56_000)
+        XCTAssertEqual(restoredBoot.financials.dutyUsdMinor, 3_250)
+        XCTAssertEqual(restoredBoot.media.count, 1)
+
+        let resolvedThumb = try engineB.resolveBlobPath(
+            blake3Hash: restoredBoot.media[0].blake3Hash,
+            preferredWidthPx: 256
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: resolvedThumb))
+        XCTAssertEqual(try engineB.listOutfits()[0].layers.count, 2)
+    }
+
     // MARK: - Bundled Offline Variable Editorial Fonts
 
     func testBundledOfflineEditorialFontsPresentInAppResources() {

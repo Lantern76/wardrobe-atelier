@@ -59,9 +59,6 @@ public struct VaultManagementSheet: View {
                         appearanceThemeSection
                         localVaultAndSnapshotsSection
                         exportBackupsSection
-                        if !isEmbeddedInSettingsScene {
-                            SyncAndProvenanceSettingsView(store: store)
-                        }
                         importAndPasteSection
                         demoAndDangerZoneSection
                     }

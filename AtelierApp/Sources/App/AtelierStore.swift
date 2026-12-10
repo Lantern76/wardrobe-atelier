@@ -687,6 +687,7 @@ public final class AtelierStore: ObservableObject {
             }
 
             reloadAllVaultState()
+            loadPersistedProvenanceProofs()
             Task { @MainActor [weak self] in
                 await self?.indexAllMissingEmbeddings()
             }
@@ -1147,7 +1148,9 @@ public final class AtelierStore: ObservableObject {
             if inspectedItemId == id {
                 inspectedItemId = nil
             }
-            signedProvenanceProofs.removeValue(forKey: id)
+            if signedProvenanceProofs.removeValue(forKey: id) != nil {
+                persistProvenanceProofs()
+            }
             CoreSpotlightIndexer.shared.removeItem(id: id)
             _ = try engine.deleteItem(itemId: id)
             reloadAllVaultState()
@@ -1415,6 +1418,10 @@ public final class AtelierStore: ObservableObject {
                 weather: weather,
                 timestampMs: Self.currentTimestampMs()
             )
+            guard !updated.isEmpty else {
+                presentToast("All pieces in \"\(outfit.name)\" are still In Transit or Watchlisted")
+                return
+            }
             let todayLabel = Self.formattedTodayLabel()
             for var piece in updated {
                 piece.lastWornLabel = todayLabel
@@ -1422,7 +1429,9 @@ public final class AtelierStore: ObservableObject {
             }
             AtelierHaptics.wearLogged()
             reloadAllVaultState()
-            presentToast("Logged wear for \"\(outfit.name)\" (\(updated.count) pieces)")
+            let skipped = max(0, outfit.layers.count - updated.count)
+            let suffix = skipped > 0 ? " · skipped \(skipped) incoming/watch" : ""
+            presentToast("Logged wear for \"\(outfit.name)\" (\(updated.count) owned piece\(updated.count == 1 ? "" : "s")\(suffix))")
         } catch {
             presentToast("Could not log outfit wear: \(error.localizedDescription)")
         }
@@ -1435,10 +1444,17 @@ public final class AtelierStore: ObservableObject {
             presentToast("Select at least one piece to log an outfit wear")
             return
         }
+        let ownedIds = uniqueIds.filter { id in
+            items.first(where: { $0.id == id })?.status == .owned
+        }
+        guard !ownedIds.isEmpty else {
+            presentToast("Selected pieces are still In Transit or Watchlisted — mark delivered before logging wears")
+            return
+        }
         let nowMs = Self.currentTimestampMs()
         let todayLabel = Self.formattedTodayLabel()
         var count = 0
-        for id in uniqueIds {
+        for id in ownedIds {
             if var updated = try? engine.logWear(itemId: id, outfitId: nil, weather: .clear, timestampMs: nowMs) {
                 updated.lastWornLabel = todayLabel
                 _ = try? engine.upsertItem(item: updated)
@@ -1448,7 +1464,7 @@ public final class AtelierStore: ObservableObject {
         if count > 0 {
             AtelierHaptics.wearLogged()
             reloadAllVaultState()
-            presentToast("Logged wear for \(label) (\(count) pieces)")
+            presentToast("Logged wear for \(label) (\(count) owned piece\(count == 1 ? "" : "s"))")
         }
     }
 
@@ -1760,18 +1776,14 @@ public final class AtelierStore: ObservableObject {
             }
         }
 
-        // 2. CSV Spreadsheet fallback (100% v1.0 parity)
-        let lines = trimmed
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+        // 2. CSV Spreadsheet fallback (RFC-4180 quote-aware multi-line record parser)
+        let parsedRows = Self.parseCsvRecords(trimmed)
         var csvImported = 0
         let nowMs = Self.currentTimestampMs()
 
-        for (index, line) in lines.enumerated() {
-            if index == 0 && line.lowercased().hasPrefix("name,") { continue }
-            let cols = Self.parseCsvRow(line)
+        for (index, cols) in parsedRows.enumerated() {
             guard let first = cols.first, !first.isEmpty else { continue }
+            if index == 0 && first.lowercased() == "name" && cols.count > 1 { continue }
             let brand = cols.count > 1 && !cols[1].isEmpty ? cols[1] : "Unbranded"
             let category = cols.count > 2 ? GarmentCategory.fromLooseLabel(cols[2]) : .shirts
             let size = cols.count > 3 ? cols[3] : ""
@@ -1857,9 +1869,14 @@ public final class AtelierStore: ObservableObject {
 
         do {
             _ = try engine.exportVaultJsonBackup(targetPath: destinationURL.path)
-            presentToast("Exported Wardrobe Atelier backup (.json)")
+            let isAtelierArchive = destinationURL.pathExtension.lowercased() == "atelier"
+            presentToast(
+                isAtelierArchive
+                    ? "Exported lossless Wardrobe Atelier archive (.atelier)"
+                    : "Exported lossless Wardrobe Atelier backup (.json)"
+            )
         } catch {
-            presentToast("JSON export failed: \(error.localizedDescription)")
+            presentToast("Backup export failed: \(error.localizedDescription)")
         }
     }
 
@@ -1938,12 +1955,14 @@ public final class AtelierStore: ObservableObject {
         let prevItems = items
         let prevSizes = sizes
         let prevOutfits = outfits
+        let prevProofs = signedProvenanceProofs
         inspectedItemId = nil
 
         for item in prevItems { _ = try? engine.deleteItem(itemId: item.id) }
         for sz in prevSizes { _ = try? engine.deleteSize(sizeId: sz.id) }
         for out in prevOutfits { _ = try? engine.deleteOutfit(outfitId: out.id) }
         signedProvenanceProofs.removeAll()
+        persistProvenanceProofs()
         CoreSpotlightIndexer.shared.removeAllItems()
 
         reloadAllVaultState()
@@ -1952,6 +1971,8 @@ public final class AtelierStore: ObservableObject {
             for prev in prevItems { _ = try? engine.upsertItem(item: prev) }
             for prev in prevSizes { _ = try? engine.upsertSize(profile: prev) }
             for prev in prevOutfits { _ = try? engine.upsertOutfit(outfit: prev) }
+            self.signedProvenanceProofs = prevProofs
+            self.persistProvenanceProofs()
             self.reloadAllVaultState()
         }
     }
@@ -2146,6 +2167,7 @@ public final class AtelierStore: ObservableObject {
             signatureHex: signature.signatureHex
         )
         signedProvenanceProofs[item.id] = verifiedProof
+        persistProvenanceProofs()
         AtelierHaptics.careTaskCompleted()
         if verifiedProof.verified {
             presentToast("Touch ID Ed25519 provenance signature verified for \"\(item.name)\"")
@@ -2153,6 +2175,74 @@ public final class AtelierStore: ObservableObject {
             presentToast("Signed provenance root for \"\(item.name)\"")
         }
         return verifiedProof
+    }
+
+    private struct PersistedProvenanceSignatureRecord: Codable {
+        let itemId: String
+        let merkleRootBlake3: String
+        let signerPublicKeyHex: String
+        let signatureEd25519Hex: String
+        let signedAtMs: Int64?
+    }
+
+    private var provenanceSignaturesFileURL: URL {
+        vaultRootURL
+            .appendingPathComponent("v2", isDirectory: true)
+            .appendingPathComponent("provenance_signatures.json", isDirectory: false)
+    }
+
+    private func persistProvenanceProofs() {
+        let records: [PersistedProvenanceSignatureRecord] = signedProvenanceProofs.values.compactMap { proof in
+            guard let pub = proof.signerPublicKeyHex,
+                  let sig = proof.signatureEd25519Hex,
+                  !pub.isEmpty,
+                  !sig.isEmpty else {
+                return nil
+            }
+            return PersistedProvenanceSignatureRecord(
+                itemId: proof.itemId,
+                merkleRootBlake3: proof.merkleRootBlake3,
+                signerPublicKeyHex: pub,
+                signatureEd25519Hex: sig,
+                signedAtMs: proof.signedAtMs
+            )
+        }
+        let targetURL = provenanceSignaturesFileURL
+        do {
+            try FileManager.default.createDirectory(
+                at: targetURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let data = try JSONEncoder().encode(records)
+            try data.write(to: targetURL, options: .atomic)
+        } catch {
+            // Non-fatal if disk is read-only
+        }
+    }
+
+    private func loadPersistedProvenanceProofs() {
+        guard let engine = engine else { return }
+        let sourceURL = provenanceSignaturesFileURL
+        guard let data = try? Data(contentsOf: sourceURL),
+              let records = try? JSONDecoder().decode([PersistedProvenanceSignatureRecord].self, from: data) else {
+            return
+        }
+        var restored: [String: MerkleProvenanceProof] = [:]
+        for entry in records {
+            if var proof = try? engine.computeItemProvenance(
+                itemId: entry.itemId,
+                signerPubHex: entry.signerPublicKeyHex,
+                signatureHex: entry.signatureEd25519Hex
+            ),
+            proof.verified,
+            proof.merkleRootBlake3 == entry.merkleRootBlake3 {
+                if let ts = entry.signedAtMs {
+                    proof.signedAtMs = ts
+                }
+                restored[entry.itemId] = proof
+            }
+        }
+        self.signedProvenanceProofs = restored
     }
 
     /// Prompts Touch ID to sign the collection BLAKE3 Merkle digest, runs `NSSavePanel` (`allowedContentTypes: [.pdf]`),
@@ -2342,32 +2432,51 @@ public final class AtelierStore: ObservableObject {
         return category == .footwear ? "#523A28" : "#2C3E50"
     }
 
-    nonisolated private static func parseCsvRow(_ line: String) -> [String] {
-        var result: [String] = []
-        var current = ""
+    /// RFC-4180 quote-aware CSV parser that preserves newlines inside double-quoted `notes` fields.
+    nonisolated internal static func parseCsvRecords(_ rawCsv: String) -> [[String]] {
+        var rows: [[String]] = []
+        var currentRow: [String] = []
+        var currentField = ""
         var insideQuotes = false
-        let chars = Array(line)
+        let chars = Array(rawCsv)
         var i = 0
+
         while i < chars.count {
             let ch = chars[i]
             if ch == "\"" {
                 if insideQuotes && i + 1 < chars.count && chars[i + 1] == "\"" {
-                    current.append("\"")
+                    currentField.append("\"")
                     i += 2
                     continue
                 } else {
                     insideQuotes.toggle()
                 }
             } else if ch == "," && !insideQuotes {
-                result.append(current.trimmingCharacters(in: .whitespaces))
-                current = ""
+                currentRow.append(currentField.trimmingCharacters(in: .whitespaces))
+                currentField = ""
+            } else if (ch == "\n" || ch == "\r") && !insideQuotes {
+                if ch == "\r" && i + 1 < chars.count && chars[i + 1] == "\n" {
+                    i += 1
+                }
+                currentRow.append(currentField.trimmingCharacters(in: .whitespaces))
+                currentField = ""
+                if currentRow.contains(where: { !$0.isEmpty }) {
+                    rows.append(currentRow)
+                }
+                currentRow = []
             } else {
-                current.append(ch)
+                currentField.append(ch)
             }
             i += 1
         }
-        result.append(current.trimmingCharacters(in: .whitespaces))
-        return result
+
+        if !currentField.isEmpty || !currentRow.isEmpty {
+            currentRow.append(currentField.trimmingCharacters(in: .whitespaces))
+            if currentRow.contains(where: { !$0.isEmpty }) {
+                rows.append(currentRow)
+            }
+        }
+        return rows
     }
 
     private func importParsedJsonFallback(_ jsonObj: Any, using engine: AtelierVaultEngine) -> Int {
@@ -2389,21 +2498,66 @@ public final class AtelierStore: ObservableObject {
             guard let name = dict["name"] as? String, !name.isEmpty else { continue }
             let id = (dict["id"] as? String) ?? "imp-\(nowMs)-\(idx)"
             let brand = (dict["brand"] as? String) ?? "Unbranded"
-            let catStr = (dict["category"] as? String) ?? "Shirts"
+            let catStr = (dict["category_label"] as? String)
+                ?? (dict["categoryLabel"] as? String)
+                ?? (dict["category"] as? String)
+                ?? "Shirts"
             let category = GarmentCategory.fromLooseLabel(catStr)
-            let size = (dict["size"] as? String) ?? (dict["sizeLabel"] as? String) ?? ""
-            let colorName = (dict["color"] as? String) ?? ""
-            let hex = (dict["swatchHex"] as? String) ?? Self.inferDefaultHex(colorName: colorName, category: category)
+            let size = (dict["size_label"] as? String)
+                ?? (dict["sizeLabel"] as? String)
+                ?? (dict["size"] as? String)
+                ?? ""
+
+            let matDict = dict["material"] as? [String: Any]
+            let oklchDict = (matDict?["oklch_primary"] as? [String: Any]) ?? (matDict?["oklchPrimary"] as? [String: Any])
+            let colorName = (matDict?["color_name"] as? String)
+                ?? (matDict?["colorName"] as? String)
+                ?? (dict["color"] as? String)
+                ?? ""
+            let hex = (oklchDict?["fallback_hex"] as? String)
+                ?? (oklchDict?["fallbackHex"] as? String)
+                ?? (dict["swatchHex"] as? String)
+                ?? Self.inferDefaultHex(colorName: colorName, category: category)
+
             let status = GarmentStatus.fromLooseLabel((dict["status"] as? String) ?? "Owned")
             let season = SeasonTag.fromLooseLabel((dict["season"] as? String) ?? "All-Season")
-            let currency = CurrencyCode.fromIso((dict["currency"] as? String) ?? "USD")
-            let priceMinor = (dict["price"] as? NSNumber).map { currency.majorToMinor($0.doubleValue) }
-            let retailMinor = (dict["retailPrice"] as? NSNumber).map { currency.majorToMinor($0.doubleValue) }
-            let shipMinor = (dict["shippingCost"] as? NSNumber).map { currency.majorToMinor($0.doubleValue) }
-            let dutyMinor = (dict["dutyUsd"] as? NSNumber).map { CurrencyCode.usd.majorToMinor($0.doubleValue) }
-            let wears = UInt32(max(0, (dict["wears"] as? Int) ?? 0))
+
+            let finDict = dict["financials"] as? [String: Any]
+            let currency = CurrencyCode.fromIso(
+                (finDict?["currency"] as? String) ?? (dict["currency"] as? String) ?? "USD"
+            )
+            let priceMinor = (finDict?["price_minor"] as? NSNumber)?.int64Value
+                ?? (finDict?["priceMinor"] as? NSNumber)?.int64Value
+                ?? (dict["price"] as? NSNumber).map { currency.majorToMinor($0.doubleValue) }
+            let retailMinor = (finDict?["retail_price_minor"] as? NSNumber)?.int64Value
+                ?? (finDict?["retailPriceMinor"] as? NSNumber)?.int64Value
+                ?? (dict["retailPrice"] as? NSNumber).map { currency.majorToMinor($0.doubleValue) }
+            let shipMinor = (finDict?["shipping_minor"] as? NSNumber)?.int64Value
+                ?? (finDict?["shippingMinor"] as? NSNumber)?.int64Value
+                ?? (dict["shippingCost"] as? NSNumber).map { currency.majorToMinor($0.doubleValue) }
+            let dutyMinor = (finDict?["duty_usd_minor"] as? NSNumber)?.int64Value
+                ?? (finDict?["dutyUsdMinor"] as? NSNumber)?.int64Value
+                ?? (dict["dutyUsd"] as? NSNumber).map { CurrencyCode.usd.majorToMinor($0.doubleValue) }
+
+            let rawWears = (dict["wear_count"] as? NSNumber)?.intValue
+                ?? (dict["wearCount"] as? NSNumber)?.intValue
+                ?? (dict["wears"] as? NSNumber)?.intValue
+                ?? 0
+            let wears = UInt32(max(0, rawWears))
             let notes = (dict["notes"] as? String) ?? ""
-            let careChecks = (dict["careChecks"] as? [String]) ?? []
+
+            let careDict = dict["care"] as? [String: Any]
+            let careChecks = (careDict?["completed_task_ids"] as? [String])
+                ?? (careDict?["completedTaskIds"] as? [String])
+                ?? (dict["careChecks"] as? [String])
+                ?? []
+
+            let shipDict = dict["shipment"] as? [String: Any]
+            let orderRef = (shipDict?["order_ref"] as? String) ?? (shipDict?["orderRef"] as? String) ?? (dict["orderRef"] as? String) ?? ""
+            let orderDate = (shipDict?["order_date"] as? String) ?? (shipDict?["orderDate"] as? String) ?? (dict["orderDate"] as? String) ?? ""
+            let carrier = (shipDict?["carrier"] as? String) ?? (dict["carrier"] as? String) ?? ""
+            let tracking = (shipDict?["tracking"] as? String) ?? (dict["tracking"] as? String) ?? ""
+            let trackingUrl = (shipDict?["tracking_url"] as? String) ?? (shipDict?["trackingUrl"] as? String) ?? (dict["trackingUrl"] as? String)
 
             let material = inferMaterialFromDescription(
                 colorName: colorName.isEmpty ? category.displayLabel : colorName,
@@ -2429,19 +2583,19 @@ public final class AtelierStore: ObservableObject {
                     shippingMinor: shipMinor,
                     dutyUsdMinor: dutyMinor,
                     currency: currency,
-                    computedLandedMinor: nil
+                    computedLandedMinor: (finDict?["computed_landed_minor"] as? NSNumber)?.int64Value ?? priceMinor
                 ),
                 shipment: ShipmentProvenance(
-                    orderRef: (dict["orderRef"] as? String) ?? "",
-                    orderDate: (dict["orderDate"] as? String) ?? "",
-                    carrier: (dict["carrier"] as? String) ?? "",
-                    tracking: (dict["tracking"] as? String) ?? "",
-                    trackingUrl: dict["trackingUrl"] as? String
+                    orderRef: orderRef,
+                    orderDate: orderDate,
+                    carrier: carrier,
+                    tracking: tracking,
+                    trackingUrl: trackingUrl
                 ),
                 care: CareStateSnapshot(
                     completedTaskIds: careChecks,
-                    lastConditionedAtMs: nil,
-                    cedarRestUntilMs: nil,
+                    lastConditionedAtMs: (careDict?["last_conditioned_at_ms"] as? NSNumber)?.int64Value,
+                    cedarRestUntilMs: (careDict?["cedar_rest_until_ms"] as? NSNumber)?.int64Value,
                     wearsSinceConditioning: wears,
                     rainExposuresSinceConditioning: 0,
                     needsConditioningAlert: false,
@@ -2449,11 +2603,11 @@ public final class AtelierStore: ObservableObject {
                 ),
                 media: [],
                 wearCount: wears,
-                lastWornMs: wears > 0 ? nowMs : nil,
-                lastWornLabel: dict["lastWorn"] as? String,
+                lastWornMs: (dict["last_worn_ms"] as? NSNumber)?.int64Value ?? (wears > 0 ? nowMs : nil),
+                lastWornLabel: (dict["last_worn_label"] as? String) ?? (dict["lastWorn"] as? String),
                 embeddingSiglip2: nil,
-                createdAtMs: nowMs,
-                updatedAtMs: nowMs
+                createdAtMs: (dict["created_at_ms"] as? NSNumber)?.int64Value ?? nowMs,
+                updatedAtMs: (dict["updated_at_ms"] as? NSNumber)?.int64Value ?? nowMs
             )
             if (try? engine.upsertItem(item: record)) != nil {
                 count += 1

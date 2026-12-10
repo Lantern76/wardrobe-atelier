@@ -104,6 +104,7 @@ impl AtelierVaultEngine {
     }
 
     pub fn create_vault_snapshot(&self, label: String) -> Result<String, AtelierError> {
+        self.runtime.block_on(self.store.flush_to_lancedb())?;
         let snap = vault::apfs_snapshot::snapshot_vault_dir(&self.root_dir, &label)?;
         Ok(snap.to_string_lossy().into_owned())
     }
@@ -209,7 +210,16 @@ impl AtelierVaultEngine {
                 item_id: outfit_id.clone(),
             })?;
         let mut updated = Vec::with_capacity(outfit.layers.len());
+        let mut seen_ids = std::collections::HashSet::with_capacity(outfit.layers.len());
         for layer in outfit.layers {
+            if !seen_ids.insert(layer.item_id.clone()) {
+                continue;
+            }
+            if let Ok(existing) = self.runtime.block_on(self.store.get_item(&layer.item_id)) {
+                if existing.status != GarmentStatus::Owned {
+                    continue;
+                }
+            }
             let item = self.log_wear(
                 layer.item_id,
                 Some(outfit_id.clone()),

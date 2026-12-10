@@ -1073,3 +1073,163 @@ fn test_atelier_vault_engine_end_to_end_persistence_scrubber_and_simulator() {
     assert!(snap.conditioning_due_items.is_empty());
 }
 
+#[test]
+fn test_engine_v2_backup_roundtrip_and_in_transit_outfit_wear_guard() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let vault_a = tmp.path().join("engine_a").to_string_lossy().into_owned();
+    let vault_b = tmp.path().join("engine_b").to_string_lossy().into_owned();
+    let t0: i64 = 1_796_731_200_000;
+
+    let engine_a = AtelierVaultEngine::open(vault_a).expect("open engine A");
+
+    let owned_shoe = make_test_item(
+        "owned-alden-975",
+        "975 Color 8 Longwing",
+        "Alden",
+        GarmentCategory::Footwear,
+        GarmentStatus::Owned,
+        SeasonTag::AllSeason,
+        "#4E1E24",
+        FabricType::ShellCordovan,
+        CurrencyCode::Usd,
+        89_500,
+        Some(94_000),
+        0,
+        0,
+        t0,
+    );
+    let incoming_trouser = make_test_item(
+        "transit-rota-flannel",
+        "Mid-Grey Flannel Trousers",
+        "Rota",
+        GarmentCategory::Trousers,
+        GarmentStatus::InTransit,
+        SeasonTag::FallWinter,
+        "#6B7280",
+        FabricType::WoolFlannel,
+        CurrencyCode::Eur,
+        41_000,
+        None,
+        2_500,
+        1_800,
+        t0,
+    );
+    let watchlist_coat = make_test_item(
+        "watch-drakes-raglan",
+        "Donegal Tweed Raglan Coat",
+        "Drake's",
+        GarmentCategory::Outerwear,
+        GarmentStatus::Watchlist,
+        SeasonTag::FallWinter,
+        "#3F4E3A",
+        FabricType::WoolFlannel,
+        CurrencyCode::Gbp,
+        165_000,
+        None,
+        0,
+        0,
+        t0,
+    );
+
+    engine_a.upsert_item(owned_shoe).unwrap();
+    engine_a.upsert_item(incoming_trouser).unwrap();
+    engine_a.upsert_item(watchlist_coat).unwrap();
+
+    let mixed_outfit = SpatialOutfit {
+        id: "mixed-prearrival-outfit".to_string(),
+        name: "Pre-Arrival Winter Pairing".to_string(),
+        layers: vec![
+            SpatialCanvasLayer {
+                item_id: "owned-alden-975".to_string(),
+                z_index: 0,
+                x: 0.5,
+                y: 0.8,
+                scale: 1.0,
+                rotation_deg: 0.0,
+                relit_asset_hash: None,
+            },
+            SpatialCanvasLayer {
+                item_id: "transit-rota-flannel".to_string(),
+                z_index: 1,
+                x: 0.5,
+                y: 0.5,
+                scale: 1.0,
+                rotation_deg: 0.0,
+                relit_asset_hash: None,
+            },
+            SpatialCanvasLayer {
+                item_id: "watch-drakes-raglan".to_string(),
+                z_index: 2,
+                x: 0.5,
+                y: 0.2,
+                scale: 1.0,
+                rotation_deg: 0.0,
+                relit_asset_hash: None,
+            },
+        ],
+        created_at_ms: t0,
+        updated_at_ms: t0,
+    };
+    engine_a.upsert_outfit(mixed_outfit).unwrap();
+
+    // Logging wear on a mixed outfit must ONLY increment Owned items — never In Transit or Watchlist!
+    let updated = engine_a
+        .log_outfit_wear(
+            "mixed-prearrival-outfit".to_string(),
+            Some(WeatherExposure::Clear),
+            t0 + 60_000,
+        )
+        .expect("log_outfit_wear");
+    assert_eq!(updated.len(), 1);
+    assert_eq!(updated[0].id, "owned-alden-975");
+    assert_eq!(updated[0].wear_count, 1);
+    assert_eq!(
+        engine_a
+            .get_item("transit-rota-flannel".to_string())
+            .unwrap()
+            .wear_count,
+        0,
+        "In Transit parcels must not accrue wears before delivery"
+    );
+    assert_eq!(
+        engine_a
+            .get_item("watch-drakes-raglan".to_string())
+            .unwrap()
+            .wear_count,
+        0,
+        "Watchlist items must not accrue wears"
+    );
+
+    // Export .atelier backup via UniFFI facade & import into clean engine B
+    let archive_path = tmp
+        .path()
+        .join("roundtrip.atelier")
+        .to_string_lossy()
+        .into_owned();
+    engine_a
+        .export_vault_json_backup(archive_path.clone())
+        .expect("export .atelier");
+    let raw_archive = std::fs::read_to_string(&archive_path).unwrap();
+
+    let engine_b = AtelierVaultEngine::open(vault_b).expect("open engine B");
+    let report = engine_b
+        .import_v1_json_string(raw_archive)
+        .expect("import v2 .atelier via import_v1_json_string");
+    assert!(report.migrated);
+    assert_eq!(report.items_migrated, 3);
+    assert_eq!(report.outfits_migrated, 1);
+
+    let shoe_b = engine_b.get_item("owned-alden-975".to_string()).unwrap();
+    assert_eq!(shoe_b.wear_count, 1);
+    assert_eq!(shoe_b.financials.price_minor, Some(89_500));
+    let trouser_b = engine_b
+        .get_item("transit-rota-flannel".to_string())
+        .unwrap();
+    assert_eq!(trouser_b.status, GarmentStatus::InTransit);
+    assert_eq!(trouser_b.financials.currency, CurrencyCode::Eur);
+    assert_eq!(trouser_b.financials.shipping_minor, Some(2_500));
+    assert_eq!(trouser_b.financials.duty_usd_minor, Some(1_800));
+    assert_eq!(engine_b.list_outfits().unwrap()[0].layers.len(), 3);
+}
+
+

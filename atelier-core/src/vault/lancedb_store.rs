@@ -143,6 +143,7 @@ impl WalJournal {
         self.writer
             .write_all(b"\n")
             .and_then(|_| self.writer.flush())
+            .and_then(|_| self.writer.get_ref().sync_data())
             .map_err(|e| AtelierError::VaultError {
                 reason: format!("Failed flushing WAL journal: {e}"),
             })?;
@@ -170,6 +171,7 @@ impl WalJournal {
         let file = self.writer.get_mut();
         file.set_len(0)
             .and_then(|_| file.seek(SeekFrom::Start(0)))
+            .and_then(|_| file.sync_data())
             .map_err(|e| AtelierError::VaultError {
                 reason: format!("Failed truncating compacted WAL journal: {e}"),
             })?;
@@ -810,7 +812,22 @@ impl LanceVaultStore {
         Ok(())
     }
 
-    pub async fn export_json_backup(&self, target_path: &Path) -> Result<String, AtelierError> {
+    pub async fn export_json_backup(
+        &self,
+        target_path: &Path,
+        blobs: Option<&super::media_blob::MediaBlobStore>,
+    ) -> Result<String, AtelierError> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use std::collections::BTreeSet;
+
+        #[derive(Serialize)]
+        struct EmbeddedBackupMediaBlob {
+            blake3_hash: String,
+            role: MediaRole,
+            captured_at_ms: i64,
+            data_base64: String,
+        }
+
         #[derive(Serialize)]
         struct VaultJsonBackupEnvelope {
             schema_version: &'static str,
@@ -819,9 +836,11 @@ impl LanceVaultStore {
             events: Vec<WardrobeEventRecord>,
             sizes: Vec<SizingProfile>,
             outfits: Vec<SpatialOutfit>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            embedded_blobs: Vec<EmbeddedBackupMediaBlob>,
         }
 
-        let envelope = {
+        let (items, events, sizes, outfits) = {
             let guard = self.cache.read().map_err(|_| AtelierError::VaultError {
                 reason: "Vault memory cache lock poisoned".to_string(),
             })?;
@@ -831,14 +850,61 @@ impl LanceVaultStore {
                     .cmp(&b.timestamp_ms)
                     .then_with(|| a.event_id.cmp(&b.event_id))
             });
-            VaultJsonBackupEnvelope {
-                schema_version: "2.0.0",
-                exported_at_ms: chrono::Utc::now().timestamp_millis(),
-                items: guard.items.values().cloned().collect(),
+            (
+                guard.items.values().cloned().collect::<Vec<_>>(),
                 events,
-                sizes: guard.sizes.values().cloned().collect(),
-                outfits: guard.outfits.values().cloned().collect(),
+                guard.sizes.values().cloned().collect::<Vec<_>>(),
+                guard.outfits.values().cloned().collect::<Vec<_>>(),
+            )
+        };
+
+        let mut embedded_blobs = Vec::new();
+        if let Some(blob_store) = blobs {
+            let mut referenced_hashes: BTreeSet<String> = BTreeSet::new();
+            for item in &items {
+                for asset in &item.media {
+                    if !asset.blake3_hash.is_empty() {
+                        referenced_hashes.insert(asset.blake3_hash.clone());
+                    }
+                    if let Some(ref c_hash) = asset.cutout_hash {
+                        if !c_hash.is_empty() {
+                            referenced_hashes.insert(c_hash.clone());
+                        }
+                    }
+                }
             }
+            for outfit in &outfits {
+                for layer in &outfit.layers {
+                    if let Some(ref r_hash) = layer.relit_asset_hash {
+                        if !r_hash.is_empty() {
+                            referenced_hashes.insert(r_hash.clone());
+                        }
+                    }
+                }
+            }
+
+            for hash in referenced_hashes {
+                if let Some((raw_bytes, role, captured_at_ms)) =
+                    blob_store.read_original_blob_for_backup(&hash)
+                {
+                    embedded_blobs.push(EmbeddedBackupMediaBlob {
+                        blake3_hash: hash,
+                        role,
+                        captured_at_ms,
+                        data_base64: STANDARD.encode(&raw_bytes),
+                    });
+                }
+            }
+        }
+
+        let envelope = VaultJsonBackupEnvelope {
+            schema_version: "2.0.1",
+            exported_at_ms: chrono::Utc::now().timestamp_millis(),
+            items,
+            events,
+            sizes,
+            outfits,
+            embedded_blobs,
         };
 
         if let Some(parent) = target_path.parent() {
@@ -858,9 +924,19 @@ impl LanceVaultStore {
             ".tmp_vault_export_{}.json",
             uuid::Uuid::new_v4().simple()
         ));
-        std::fs::write(&tmp, &bytes).map_err(|e| AtelierError::VaultError {
-            reason: format!("Failed writing backup file {}: {e}", tmp.display()),
-        })?;
+        {
+            let mut file = std::fs::File::create(&tmp).map_err(|e| AtelierError::VaultError {
+                reason: format!("Failed creating backup file {}: {e}", tmp.display()),
+            })?;
+            file.write_all(&bytes)
+                .and_then(|_| file.sync_all())
+                .map_err(|e| {
+                    let _ = std::fs::remove_file(&tmp);
+                    AtelierError::VaultError {
+                        reason: format!("Failed writing backup file {}: {e}", tmp.display()),
+                    }
+                })?;
+        }
         if let Err(e) = std::fs::rename(&tmp, target_path) {
             let _ = std::fs::remove_file(&tmp);
             return Err(AtelierError::VaultError {

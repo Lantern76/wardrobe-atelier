@@ -128,7 +128,9 @@ public struct MenuBarAtelierView: View {
     // MARK: - 1-Click Log Today's Outfit
 
     private func logTodaysOutfitSection(palette p: AtelierPalette) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        let itemsById = Dictionary(uniqueKeysWithValues: store.items.map { ($0.id, $0) })
+
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("LOG TODAY'S OUTFIT")
                     .font(AtelierTypography.sectionEyebrow)
@@ -143,28 +145,48 @@ public struct MenuBarAtelierView: View {
             if !store.outfits.isEmpty {
                 VStack(spacing: 6) {
                     ForEach(store.outfits.prefix(4), id: \.id) { outfit in
+                        let resolvedPieces = outfit.layers.compactMap { itemsById[$0.itemId] }
+                        let ownedPiecesCount = resolvedPieces.filter { $0.status == .owned }.count
+                        let pendingPiecesCount = max(0, resolvedPieces.count - ownedPiecesCount)
+
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(outfit.name)
                                     .font(AtelierTypography.bodySemibold)
                                     .foregroundStyle(p.inkPrimary)
                                     .lineLimit(1)
-                                Text("\(outfit.layers.count) piece\(outfit.layers.count == 1 ? "" : "s")")
-                                    .font(AtelierTypography.microBadge)
-                                    .foregroundStyle(p.inkSecondary)
+                                Text(
+                                    pendingPiecesCount > 0
+                                        ? "\(ownedPiecesCount) ready · \(pendingPiecesCount) incoming/watch"
+                                        : "\(outfit.layers.count) piece\(outfit.layers.count == 1 ? "" : "s") ready"
+                                )
+                                .font(AtelierTypography.microBadge)
+                                .foregroundStyle(p.inkSecondary)
                             }
                             Spacer()
-                            Button {
-                                store.logSavedOutfitWear(outfitId: outfit.id, weather: selectedWeather)
-                            } label: {
-                                Label("+1 Wear", systemImage: "checkmark")
+                            if ownedPiecesCount > 0 {
+                                Button {
+                                    store.logSavedOutfitWear(outfitId: outfit.id, weather: selectedWeather)
+                                } label: {
+                                    Label("+1 Wear", systemImage: "checkmark")
+                                        .font(AtelierTypography.microBadge)
+                                        .foregroundStyle(Color.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(RoundedRectangle(cornerRadius: 7).fill(p.accentLeather))
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                Text("In Transit")
                                     .font(AtelierTypography.microBadge)
-                                    .foregroundStyle(Color.white)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(RoundedRectangle(cornerRadius: 7).fill(p.accentLeather))
+                                    .foregroundStyle(p.inkTertiary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .strokeBorder(p.borderHairline, lineWidth: 1)
+                                    )
                             }
-                            .buttonStyle(.plain)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
@@ -172,7 +194,16 @@ public struct MenuBarAtelierView: View {
                         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(p.borderHairline, lineWidth: 1))
                     }
                 }
-            } else if !favoriteOwnedQuickWearItems.isEmpty {
+            }
+
+            if !favoriteOwnedQuickWearItems.isEmpty {
+                if !store.outfits.isEmpty {
+                    Text("QUICK-WEAR OWNED PIECES")
+                        .font(AtelierTypography.sectionEyebrow)
+                        .tracking(0.6)
+                        .foregroundStyle(p.inkSecondary)
+                        .padding(.top, 4)
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(favoriteOwnedQuickWearItems, id: \.id) { piece in
                         HStack(spacing: 8) {
@@ -207,17 +238,19 @@ public struct MenuBarAtelierView: View {
                         .background(RoundedRectangle(cornerRadius: 9).fill(p.surfaceInset))
                     }
 
-                    Button {
-                        activateMainAtelierWindow(targetSection: .lookbook)
-                    } label: {
-                        Label("Compose Saved Ensemble in Lookbook Studio →", systemImage: "rectangle.3.group.bubble")
-                            .font(AtelierTypography.microBadge)
-                            .foregroundStyle(p.accentNavy)
+                    if store.outfits.isEmpty {
+                        Button {
+                            activateMainAtelierWindow(targetSection: .lookbook)
+                        } label: {
+                            Label("Compose Saved Ensemble in Lookbook Studio →", systemImage: "rectangle.3.group.bubble")
+                                .font(AtelierTypography.microBadge)
+                                .foregroundStyle(p.accentNavy)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
                     }
-                    .buttonStyle(.plain)
-                    .padding(.top, 2)
                 }
-            } else {
+            } else if store.outfits.isEmpty {
                 Text("Add pieces or compose an ensemble in Lookbook Studio for 1-click daily outfit logging.")
                     .font(AtelierTypography.caption)
                     .foregroundStyle(p.inkSecondary)

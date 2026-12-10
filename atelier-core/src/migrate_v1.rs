@@ -413,6 +413,14 @@ async fn migrate_json_internal(
         });
     }
 
+    if !trimmed.starts_with('<') {
+        if let Ok(root) = serde_json::from_str::<Value>(trimmed) {
+            if is_v2_json_payload(&root) {
+                return import_v2_json_root(store, root, backup_path).await;
+            }
+        }
+    }
+
     let envelope = parse_v1_envelope(trimmed)?;
     let anchor_ms = envelope
         .updated_at
@@ -544,6 +552,278 @@ async fn migrate_json_internal(
         return Err(AtelierError::MigrationError {
             reason: format!(
                 "Outfit count parity mismatch after migration: expected {}, found {}",
+                expected_outfit_ids.len(),
+                stored_outfits.len()
+            ),
+        });
+    }
+
+    Ok(MigrationReport {
+        migrated: true,
+        backup_path,
+        items_migrated,
+        sizes_migrated,
+        outfits_migrated,
+        blobs_extracted,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct EmbeddedV2MediaBlob {
+    blake3_hash: String,
+    role: MediaRole,
+    #[serde(default)]
+    captured_at_ms: i64,
+    data_base64: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct NativeV2BackupEnvelope {
+    #[serde(default)]
+    items: Vec<ItemRecord>,
+    #[serde(default)]
+    events: Vec<WardrobeEventRecord>,
+    #[serde(default)]
+    sizes: Vec<SizingProfile>,
+    #[serde(default)]
+    outfits: Vec<SpatialOutfit>,
+    #[serde(default)]
+    embedded_blobs: Vec<EmbeddedV2MediaBlob>,
+}
+
+fn is_v2_item_object(obj: &serde_json::Map<String, Value>) -> bool {
+    (obj.get("material").is_some_and(Value::is_object)
+        && obj.get("financials").is_some_and(Value::is_object))
+        || obj.contains_key("size_label")
+        || obj.contains_key("wear_count")
+        || obj.contains_key("category_label")
+}
+
+fn is_v2_json_payload(root: &Value) -> bool {
+    match root {
+        Value::Object(map) => {
+            if let Some(sv) = map.get("schema_version").and_then(Value::as_str) {
+                if sv.starts_with("2.") {
+                    return true;
+                }
+            }
+            if map.contains_key("embedded_blobs") || map.contains_key("events") {
+                return true;
+            }
+            if let Some(items) = map.get("items").and_then(Value::as_array) {
+                if items
+                    .iter()
+                    .filter_map(Value::as_object)
+                    .any(is_v2_item_object)
+                {
+                    return true;
+                }
+            }
+            if let Some(outfits) = map.get("outfits").and_then(Value::as_array) {
+                if outfits
+                    .iter()
+                    .filter_map(Value::as_object)
+                    .any(|o| o.get("layers").is_some_and(Value::is_array))
+                {
+                    return true;
+                }
+            }
+            if let Some(sizes) = map.get("sizes").and_then(Value::as_array) {
+                if sizes.iter().filter_map(Value::as_object).any(|s| {
+                    s.contains_key("chest_mm")
+                        || s.contains_key("waist_mm")
+                        || s.contains_key("foot_length_mm")
+                        || s.contains_key("benchmark_last_id")
+                }) {
+                    return true;
+                }
+            }
+            !map.contains_key("items") && is_v2_item_object(map)
+        }
+        Value::Array(arr) => arr
+            .iter()
+            .filter_map(Value::as_object)
+            .any(is_v2_item_object),
+        _ => false,
+    }
+}
+
+async fn import_v2_json_root(
+    store: &VaultCoordinator,
+    root: Value,
+    backup_path: Option<String>,
+) -> Result<MigrationReport, AtelierError> {
+    let mut envelope: NativeV2BackupEnvelope = match root {
+        Value::Object(ref map)
+            if map.contains_key("items")
+                || map.contains_key("sizes")
+                || map.contains_key("outfits")
+                || map.contains_key("events")
+                || map.contains_key("schema_version") =>
+        {
+            serde_json::from_value(root).map_err(|e| AtelierError::MigrationError {
+                reason: format!("Failed parsing v2 wardrobe backup envelope: {e}"),
+            })?
+        }
+        Value::Array(_) => {
+            let items: Vec<ItemRecord> =
+                serde_json::from_value(root).map_err(|e| AtelierError::MigrationError {
+                    reason: format!("Failed parsing v2 items array: {e}"),
+                })?;
+            NativeV2BackupEnvelope {
+                items,
+                events: Vec::new(),
+                sizes: Vec::new(),
+                outfits: Vec::new(),
+                embedded_blobs: Vec::new(),
+            }
+        }
+        Value::Object(_) => {
+            let item: ItemRecord =
+                serde_json::from_value(root).map_err(|e| AtelierError::MigrationError {
+                    reason: format!("Failed parsing single v2 item record: {e}"),
+                })?;
+            NativeV2BackupEnvelope {
+                items: vec![item],
+                events: Vec::new(),
+                sizes: Vec::new(),
+                outfits: Vec::new(),
+                embedded_blobs: Vec::new(),
+            }
+        }
+        _ => {
+            return Err(AtelierError::MigrationError {
+                reason: "Unsupported v2 JSON root value".to_string(),
+            });
+        }
+    };
+
+    let pre_item_ids: HashSet<String> = store
+        .list_items()
+        .await?
+        .into_iter()
+        .map(|i| i.id)
+        .collect();
+    let pre_size_ids: HashSet<String> = store
+        .list_sizes()
+        .await?
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    let pre_outfit_ids: HashSet<String> = store
+        .list_outfits()
+        .await?
+        .into_iter()
+        .map(|o| o.id)
+        .collect();
+
+    // 1. Decode & ingest embedded BLAKE3-verified blobs in parallel (originals first, then cutouts).
+    let (cutout_blobs, primary_blobs): (Vec<&EmbeddedV2MediaBlob>, Vec<&EmbeddedV2MediaBlob>) =
+        envelope
+            .embedded_blobs
+            .iter()
+            .partition(|b| b.role == MediaRole::Cutout);
+
+    let ingest_batch = |batch: &[&EmbeddedV2MediaBlob]| -> Result<u32, AtelierError> {
+        batch
+            .par_iter()
+            .map(|blob| -> Result<u32, AtelierError> {
+                let raw_bytes =
+                    decode_v1_image_base64(&blob.data_base64).map_err(|reason| {
+                        AtelierError::MigrationError {
+                            reason: format!(
+                                "Failed decoding embedded media blob {}: {reason}",
+                                blob.blake3_hash
+                            ),
+                        }
+                    })?;
+                let ingested =
+                    store
+                        .blobs
+                        .ingest_bytes(&raw_bytes, blob.role, blob.captured_at_ms)?;
+                if !blob.blake3_hash.is_empty() && ingested.blake3_hash != blob.blake3_hash {
+                    return Err(AtelierError::MigrationError {
+                        reason: format!(
+                            "BLAKE3 integrity mismatch on embedded blob: expected {}, computed {}",
+                            blob.blake3_hash, ingested.blake3_hash
+                        ),
+                    });
+                }
+                Ok(1)
+            })
+            .try_reduce(|| 0u32, |a, b| Ok(a + b))
+    };
+
+    let mut blobs_extracted = ingest_batch(&primary_blobs)?;
+    blobs_extracted += ingest_batch(&cutout_blobs)?;
+
+    // 2. Relink each item's MediaAsset entries to this vault's active MediaBlobStore paths & cutouts.
+    let had_embedded_blobs = !envelope.embedded_blobs.is_empty();
+    let mut relinked_local_blobs: u32 = 0;
+    for item in &mut envelope.items {
+        for media in &mut item.media {
+            if let Some(rehydrated) = store.blobs.rehydrate_asset_reference(media) {
+                *media = rehydrated;
+                relinked_local_blobs += 1;
+            }
+        }
+    }
+    if !had_embedded_blobs {
+        blobs_extracted = relinked_local_blobs;
+    }
+
+    let mut expected_item_ids = pre_item_ids;
+    for item in &envelope.items {
+        expected_item_ids.insert(item.id.clone());
+    }
+    let mut expected_size_ids = pre_size_ids;
+    for sz in &envelope.sizes {
+        expected_size_ids.insert(sz.id.clone());
+    }
+    let mut expected_outfit_ids = pre_outfit_ids;
+    for out in &envelope.outfits {
+        expected_outfit_ids.insert(out.id.clone());
+    }
+
+    let items_migrated = envelope.items.len() as u32;
+    let sizes_migrated = envelope.sizes.len() as u32;
+    let outfits_migrated = envelope.outfits.len() as u32;
+
+    store
+        .bulk_upsert(
+            envelope.items,
+            envelope.events,
+            envelope.sizes,
+            envelope.outfits,
+        )
+        .await?;
+
+    let stored_items = store.list_items().await?;
+    let stored_sizes = store.list_sizes().await?;
+    let stored_outfits = store.list_outfits().await?;
+
+    if stored_items.len() != expected_item_ids.len() {
+        return Err(AtelierError::MigrationError {
+            reason: format!(
+                "Item count parity mismatch after v2 backup import: expected {}, found {}",
+                expected_item_ids.len(),
+                stored_items.len()
+            ),
+        });
+    }
+    if stored_sizes.len() != expected_size_ids.len() {
+        return Err(AtelierError::MigrationError {
+            reason: format!(
+                "Sizing profile count parity mismatch after v2 backup import: expected {}, found {}",
+                expected_size_ids.len(),
+                stored_sizes.len()
+            ),
+        });
+    }
+    if stored_outfits.len() != expected_outfit_ids.len() {
+        return Err(AtelierError::MigrationError {
+            reason: format!(
+                "Outfit count parity mismatch after v2 backup import: expected {}, found {}",
                 expected_outfit_ids.len(),
                 stored_outfits.len()
             ),
@@ -2740,5 +3020,223 @@ mod tests {
             events.len(),
             elapsed.as_millis()
         );
+    }
+
+    #[tokio::test]
+    async fn test_v2_backup_export_and_import_roundtrip_preserves_all_fields_blobs_cutouts_and_events() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_a_root = tmp.path().join("vault_a");
+        let store_a = VaultCoordinator::open(&vault_a_root).await.unwrap();
+
+        let (raw_png, data_uri) = make_base64_data_uri_png();
+        let orig_hash = blake3::hash(&raw_png).to_hex().to_string();
+
+        // Build a distinct RGBA cutout PNG to verify cutout attachment survives cross-vault round-trip.
+        let mut cutout_img = image::RgbaImage::new(24, 24);
+        for (x, y, px) in cutout_img.enumerate_pixels_mut() {
+            *px = if (4..20).contains(&x) && (4..20).contains(&y) {
+                image::Rgba([92, 56, 34, 255])
+            } else {
+                image::Rgba([0, 0, 0, 0])
+            };
+        }
+        let mut cutout_bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(cutout_img)
+            .write_to(
+                &mut std::io::Cursor::new(&mut cutout_bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let cutout_file = tmp.path().join("cutout.png");
+        std::fs::write(&cutout_file, &cutout_bytes).unwrap();
+        let expected_cutout_hash = blake3::hash(&cutout_bytes).to_hex().to_string();
+
+        let seed_v1 = serde_json::json!({
+            "version": 2,
+            "updatedAt": "2026-12-08T14:00:00Z",
+            "items": [
+                {
+                    "id": "shoe-cj-coniston",
+                    "name": "Coniston Tan Scotch Grain",
+                    "brand": "Crockett & Jones",
+                    "category": "Footwear",
+                    "size": "UK 8.5 E (325 Last)",
+                    "color": "Tan Scotch Grain",
+                    "swatchHex": "#6F4228",
+                    "status": "Owned",
+                    "season": "Fall / Winter",
+                    "price": 560.0,
+                    "retailPrice": 650.0,
+                    "shippingCost": 25.0,
+                    "dutyUsd": 32.5,
+                    "currency": "GBP",
+                    "wears": 7,
+                    "lastWorn": "Dec 8, 2026",
+                    "favorite": true,
+                    "orderRef": "CJ-325-77",
+                    "orderDate": "2026-11-15",
+                    "carrier": "DHL Express",
+                    "tracking": "9988776655",
+                    "notes": "325 last fits spot-on with midweight wool socks.",
+                    "careChecks": ["shoe-trees", "horsehair-brush"],
+                    "image": data_uri
+                }
+            ],
+            "sizes": [
+                {
+                    "id": "sz-cj-325",
+                    "label": "Crockett & Jones 325 Last",
+                    "value": "UK 8.5 E",
+                    "note": "Roomy forefoot, snug heel."
+                }
+            ],
+            "outfits": [
+                {
+                    "id": "out-rain-ready",
+                    "name": "Country Grain Rotation",
+                    "shoesId": "shoe-cj-coniston"
+                }
+            ]
+        });
+
+        migrate_from_json_str(&store_a, &seed_v1.to_string())
+            .await
+            .expect("seed v1 into vault A");
+
+        // Enrich with v2-exclusive fields: cutout attachment, patina homography, fiber composition,
+        // benchmark_last_id + foot_length_mm, and custom 2.5D spatial layer rotation/scale.
+        let mut item_a = store_a.get_item("shoe-cj-coniston").await.unwrap();
+        let mut attached = store_a.attach_cutout(&orig_hash, &cutout_file).unwrap();
+        attached.homography_dx = 1.75;
+        attached.homography_dy = -0.85;
+        attached.homography_rotation_rad = 0.024;
+        item_a.media[0] = attached;
+        item_a.material.fiber_composition = Some("100% Full-Grain Scotch Calfskin".to_string());
+        store_a.upsert_item(item_a).await.unwrap();
+
+        let mut size_a = store_a.list_sizes().await.unwrap().remove(0);
+        size_a.foot_length_mm = Some(271.5);
+        size_a.ball_girth_mm = Some(246.0);
+        size_a.benchmark_last_id = Some("cj-325".to_string());
+        store_a.upsert_size(size_a).await.unwrap();
+
+        let mut outfit_a = store_a.list_outfits().await.unwrap().remove(0);
+        outfit_a.layers[0].x = 0.64;
+        outfit_a.layers[0].y = 0.78;
+        outfit_a.layers[0].scale = 1.22;
+        outfit_a.layers[0].rotation_deg = -4.5;
+        store_a.upsert_outfit(outfit_a).await.unwrap();
+
+        let events_a = store_a.list_events(None).await.unwrap();
+        assert!(!events_a.is_empty());
+
+        // Export v2 .atelier archive from Vault A
+        let backup_file = tmp.path().join("full_backup_v2.atelier");
+        store_a.export_json_backup(&backup_file).await.unwrap();
+        let backup_payload = std::fs::read_to_string(&backup_file).unwrap();
+
+        // 1. Re-import directly over Vault A (regression test for the P0 v2->v1 silent field wipe!)
+        let same_vault_report = migrate_from_json_str(&store_a, &backup_payload)
+            .await
+            .expect("re-import v2 backup over same vault");
+        assert!(same_vault_report.migrated);
+        assert_eq!(same_vault_report.items_migrated, 1);
+        assert_eq!(same_vault_report.sizes_migrated, 1);
+        assert_eq!(same_vault_report.outfits_migrated, 1);
+        assert_eq!(same_vault_report.blobs_extracted, 2); // primary + cutout
+
+        let item_after_self_import = store_a.get_item("shoe-cj-coniston").await.unwrap();
+        assert_eq!(item_after_self_import.size_label, "UK 8.5 E (325 Last)");
+        assert_eq!(item_after_self_import.wear_count, 7);
+        assert_eq!(item_after_self_import.financials.currency, CurrencyCode::Gbp);
+        assert_eq!(item_after_self_import.financials.price_minor, Some(56_000));
+        assert_eq!(item_after_self_import.financials.duty_usd_minor, Some(3_250));
+
+        // 2. Also test legacy v2.0.0 metadata-only JSON (without `embedded_blobs`) re-imported on same machine
+        let mut legacy_v200_val: Value = serde_json::from_str(&backup_payload).unwrap();
+        legacy_v200_val
+            .as_object_mut()
+            .unwrap()
+            .remove("embedded_blobs");
+        legacy_v200_val["schema_version"] = Value::String("2.0.0".to_string());
+        let legacy_report = migrate_from_json_str(&store_a, &legacy_v200_val.to_string())
+            .await
+            .expect("re-import legacy v2.0.0 backup without embedded_blobs");
+        assert_eq!(legacy_report.items_migrated, 1);
+        let item_after_legacy = store_a.get_item("shoe-cj-coniston").await.unwrap();
+        assert_eq!(item_after_legacy.wear_count, 7);
+        assert_eq!(item_after_legacy.media.len(), 1);
+        assert_eq!(
+            item_after_legacy.media[0].cutout_hash.as_deref(),
+            Some(expected_cutout_hash.as_str())
+        );
+
+        // 3. Delete Vault A completely (simulating restoring onto a brand-new Mac!) and import into Vault B
+        drop(store_a);
+        std::fs::remove_dir_all(&vault_a_root).unwrap();
+        std::fs::remove_file(&cutout_file).unwrap();
+
+        let vault_b_root = tmp.path().join("vault_b");
+        let store_b = VaultCoordinator::open(&vault_b_root).await.unwrap();
+        let report_b = migrate_from_json_str(&store_b, &backup_payload)
+            .await
+            .expect("import v2 .atelier archive into clean Vault B");
+        assert_eq!(report_b.items_migrated, 1);
+        assert_eq!(report_b.sizes_migrated, 1);
+        assert_eq!(report_b.outfits_migrated, 1);
+        assert_eq!(report_b.blobs_extracted, 2);
+
+        let restored = store_b.get_item("shoe-cj-coniston").await.unwrap();
+        assert_eq!(restored.size_label, "UK 8.5 E (325 Last)");
+        assert_eq!(restored.wear_count, 7);
+        assert!(restored.favorite);
+        assert_eq!(restored.financials.currency, CurrencyCode::Gbp);
+        assert_eq!(restored.financials.price_minor, Some(56_000));
+        assert_eq!(restored.financials.retail_price_minor, Some(65_000));
+        assert_eq!(restored.financials.shipping_minor, Some(2_500));
+        assert_eq!(restored.financials.duty_usd_minor, Some(3_250));
+        assert_eq!(restored.shipment.order_ref, "CJ-325-77");
+        assert_eq!(restored.shipment.carrier, "DHL Express");
+        assert_eq!(
+            restored.material.fiber_composition.as_deref(),
+            Some("100% Full-Grain Scotch Calfskin")
+        );
+        assert_eq!(
+            restored.care.completed_task_ids,
+            vec!["shoe-trees".to_string(), "horsehair-brush".to_string()]
+        );
+        assert_eq!(restored.media.len(), 1);
+        let media_b = &restored.media[0];
+        assert_eq!(media_b.blake3_hash, orig_hash);
+        assert_eq!(
+            media_b.cutout_hash.as_deref(),
+            Some(expected_cutout_hash.as_str())
+        );
+        assert!((media_b.homography_dx - 1.75).abs() < 1e-4);
+        assert!((media_b.homography_dy + 0.85).abs() < 1e-4);
+        assert!(Path::new(&media_b.original_path).is_file());
+        assert!(media_b.original_path.starts_with(vault_b_root.to_str().unwrap()));
+        // Verify resolve_blob_path serves the alpha cutout and regenerated AVIF mipmaps in Vault B!
+        let resolved_256 = store_b.resolve_blob_path(&orig_hash, 256).unwrap();
+        let resolved_full = store_b.resolve_blob_path(&orig_hash, 2000).unwrap();
+        assert!(resolved_256.is_file());
+        assert!(resolved_full.is_file());
+        assert!(resolved_full
+            .to_string_lossy()
+            .contains(&expected_cutout_hash));
+
+        let sizes_b = store_b.list_sizes().await.unwrap();
+        assert_eq!(sizes_b.len(), 1);
+        assert_eq!(sizes_b[0].foot_length_mm, Some(271.5));
+        assert_eq!(sizes_b[0].benchmark_last_id.as_deref(), Some("cj-325"));
+
+        let outfits_b = store_b.list_outfits().await.unwrap();
+        assert_eq!(outfits_b.len(), 1);
+        assert_eq!(outfits_b[0].layers.len(), 1);
+        assert!((outfits_b[0].layers[0].scale - 1.22).abs() < 1e-4);
+        assert!((outfits_b[0].layers[0].rotation_deg + 4.5).abs() < 1e-4);
+
+        let events_b = store_b.list_events(None).await.unwrap();
+        assert_eq!(events_b.len(), events_a.len());
     }
 }
