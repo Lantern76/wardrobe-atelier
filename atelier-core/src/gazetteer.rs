@@ -82,7 +82,8 @@ pub fn lookup_gazetteer(query: &str) -> Vec<WorkshopGazetteerEntry> {
     if q.is_empty() {
         return all;
     }
-    all.into_iter()
+    let mut results: Vec<WorkshopGazetteerEntry> = all
+        .into_iter()
         .filter(|e| {
             e.key.contains(&q)
                 || e.display_name.to_ascii_lowercase().contains(&q)
@@ -90,7 +91,49 @@ pub fn lookup_gazetteer(query: &str) -> Vec<WorkshopGazetteerEntry> {
                 || e.country.to_ascii_lowercase().contains(&q)
                 || e.role.to_ascii_lowercase().contains(&q)
         })
-        .collect()
+        .collect();
+
+    for maker in builtin_makers_directory(0) {
+        if (maker.id.contains(&q)
+            || maker.name.to_ascii_lowercase().contains(&q)
+            || maker.workshop_city.to_ascii_lowercase().contains(&q)
+            || maker.country.to_ascii_lowercase().contains(&q))
+            && !results
+                .iter()
+                .any(|r| r.display_name.eq_ignore_ascii_case(&maker.name))
+        {
+            results.push(WorkshopGazetteerEntry {
+                key: maker.id,
+                display_name: maker.name,
+                city: maker.workshop_city,
+                country: maker.country,
+                coord: maker.coord,
+                role: "Workshop".to_string(),
+            });
+        }
+    }
+
+    for mill in builtin_mills_directory(0) {
+        if (mill.id.contains(&q)
+            || mill.name.to_ascii_lowercase().contains(&q)
+            || mill.region.to_ascii_lowercase().contains(&q)
+            || mill.country.to_ascii_lowercase().contains(&q))
+            && !results
+                .iter()
+                .any(|r| r.display_name.eq_ignore_ascii_case(&mill.name))
+        {
+            results.push(WorkshopGazetteerEntry {
+                key: mill.id,
+                display_name: mill.name,
+                city: mill.region,
+                country: mill.country,
+                coord: mill.coord,
+                role: "Mill".to_string(),
+            });
+        }
+    }
+
+    results
 }
 
 pub fn builtin_makers_directory(timestamp_ms: i64) -> Vec<MakerRecord> {

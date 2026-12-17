@@ -125,7 +125,9 @@ public struct MenuBarAtelierView: View {
     // MARK: - 1-Click Log Today's Ensemble
 
     private func logTodaysOutfitSection(palette p: AtelierPalette) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        let itemsById = Dictionary(uniqueKeysWithValues: store.items.map { ($0.id, $0) })
+
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("TODAY'S ROTATION")
                     .font(AtelierTypography.architecturalEyebrow)
@@ -140,32 +142,53 @@ public struct MenuBarAtelierView: View {
             if !store.outfits.isEmpty {
                 VStack(spacing: 6) {
                     ForEach(store.outfits.prefix(4), id: \.id) { outfit in
+                        let resolvedPieces = outfit.layers.compactMap { itemsById[$0.itemId] }
+                        let ownedPiecesCount = resolvedPieces.filter { $0.status == .owned }.count
+                        let pendingPiecesCount = max(0, resolvedPieces.count - ownedPiecesCount)
+
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(outfit.name)
                                     .font(AtelierTypography.cardTitle)
                                     .foregroundStyle(p.inkPrimary)
                                     .lineLimit(1)
-                                Text("\(outfit.layers.count) pieces")
-                                    .font(AtelierTypography.folioIndex)
-                                    .foregroundStyle(p.inkSecondary)
+                                Text(
+                                    pendingPiecesCount > 0
+                                        ? "\(ownedPiecesCount) ready · \(pendingPiecesCount) pending"
+                                        : "\(outfit.layers.count) piece\(outfit.layers.count == 1 ? "" : "s") ready"
+                                )
+                                .font(AtelierTypography.folioIndex)
+                                .foregroundStyle(p.inkSecondary)
                             }
                             Spacer()
-                            Button {
-                                store.logSavedOutfitWear(outfitId: outfit.id, weather: selectedWeather)
-                            } label: {
-                                Text("WEAR TODAY")
+                            if ownedPiecesCount > 0 {
+                                Button {
+                                    store.logSavedOutfitWear(outfitId: outfit.id, weather: selectedWeather)
+                                } label: {
+                                    Text("WEAR TODAY")
+                                        .font(AtelierTypography.architecturalEyebrow)
+                                        .tracking(0.9)
+                                        .foregroundStyle(p.accentGold)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 3)
+                                                .strokeBorder(p.accentGold.opacity(0.55), lineWidth: 0.75)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                Text("PENDING")
                                     .font(AtelierTypography.architecturalEyebrow)
                                     .tracking(0.9)
-                                    .foregroundStyle(p.accentGold)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
+                                    .foregroundStyle(p.inkTertiary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
                                     .background(
                                         RoundedRectangle(cornerRadius: 3)
-                                            .strokeBorder(p.accentGold.opacity(0.55), lineWidth: 0.75)
+                                            .strokeBorder(p.borderHairline, lineWidth: 0.75)
                                     )
                             }
-                            .buttonStyle(.plain)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
@@ -173,7 +196,16 @@ public struct MenuBarAtelierView: View {
                         .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(p.borderHairline, lineWidth: 0.75))
                     }
                 }
-            } else if !favoriteOwnedQuickWearItems.isEmpty {
+            }
+
+            if !favoriteOwnedQuickWearItems.isEmpty {
+                if !store.outfits.isEmpty {
+                    Text("QUICK-WEAR OWNED PIECES")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.1)
+                        .foregroundStyle(p.inkSecondary)
+                        .padding(.top, 4)
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(favoriteOwnedQuickWearItems, id: \.id) { piece in
                         HStack(spacing: 8) {
@@ -212,18 +244,20 @@ public struct MenuBarAtelierView: View {
                         .background(RoundedRectangle(cornerRadius: 3).fill(p.surfaceInset))
                     }
 
-                    Button {
-                        store.wardrobeSubMode = .ensembles
-                        activateMainAtelierWindow(targetSection: .closet)
-                    } label: {
-                        Text("Compose Ensemble in Wardrobe →")
-                            .font(AtelierTypography.captionMedium)
-                            .foregroundStyle(p.accentGold)
+                    if store.outfits.isEmpty {
+                        Button {
+                            store.wardrobeSubMode = .ensembles
+                            activateMainAtelierWindow(targetSection: .closet)
+                        } label: {
+                            Text("Compose Ensemble in Wardrobe →")
+                                .font(AtelierTypography.captionMedium)
+                                .foregroundStyle(p.accentGold)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
                     }
-                    .buttonStyle(.plain)
-                    .padding(.top, 2)
                 }
-            } else {
+            } else if store.outfits.isEmpty {
                 Text("Catalogue pieces or compose an ensemble in Wardrobe for 1-click rotation logging.")
                     .font(AtelierTypography.caption)
                     .foregroundStyle(p.inkSecondary)

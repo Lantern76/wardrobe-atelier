@@ -291,6 +291,84 @@ impl MediaBlobStore {
                 ),
             })
     }
+
+    /// Reads the lossless original payload bytes, role, and capture timestamp for `blake3_hash`
+    /// so portable `.atelier` / `.json` vault backups embed content-addressed media losslessly.
+    pub fn read_original_blob_for_backup(
+        &self,
+        blake3_hash: &str,
+    ) -> Option<(Vec<u8>, MediaRole, i64)> {
+        if validate_blake3_hex(blake3_hash).is_err() {
+            return None;
+        }
+        let manifest_path = self.manifest_path_for(blake3_hash);
+        let asset = self.read_manifest(&manifest_path).ok()?;
+        let orig_path = self.resolve_original_on_disk(&asset)?;
+        let bytes = std::fs::read(orig_path).ok()?;
+        if bytes.is_empty() {
+            return None;
+        }
+        Some((bytes, asset.role, asset.captured_at_ms))
+    }
+
+    /// Re-links an imported `MediaAsset` against this vault's active `MediaBlobStore` (attaching
+    /// any ingested cutout manifest and rewriting machine-local paths while preserving role,
+    /// capture timestamp, and patina homography transforms).
+    pub fn rehydrate_asset_reference(&self, imported: &MediaAsset) -> Option<MediaAsset> {
+        let mut stored = if validate_blake3_hex(&imported.blake3_hash).is_ok() {
+            self.try_load_valid_manifest(&self.manifest_path_for(&imported.blake3_hash))
+        } else {
+            None
+        };
+
+        // Fallback for older v2.0.0 backups exported without `embedded_blobs` on the same machine:
+        // if the original file still exists on disk, ingest it into this vault's blob store.
+        if stored.is_none() {
+            let candidate = PathBuf::from(&imported.original_path);
+            if candidate.is_file() {
+                stored = self
+                    .ingest_file(&candidate, imported.role, imported.captured_at_ms)
+                    .ok();
+            }
+        }
+
+        let mut resolved = stored?;
+
+        if let Some(ref c_hash) = imported.cutout_hash {
+            let mut cutout_manifest = if validate_blake3_hex(c_hash).is_ok() {
+                self.try_load_valid_manifest(&self.manifest_path_for(c_hash))
+            } else {
+                None
+            };
+            if cutout_manifest.is_none() {
+                if let Some(ref c_path_str) = imported.cutout_path {
+                    let c_candidate = PathBuf::from(c_path_str);
+                    if c_candidate.is_file() {
+                        cutout_manifest = self
+                            .ingest_file(&c_candidate, MediaRole::Cutout, imported.captured_at_ms)
+                            .ok();
+                    }
+                }
+            }
+            if let Some(cutout_asset) = cutout_manifest {
+                resolved.cutout_hash = Some(cutout_asset.blake3_hash);
+                resolved.cutout_path = Some(cutout_asset.original_path);
+                let _ = self.persist_manifest(
+                    &self.manifest_path_for(&resolved.blake3_hash),
+                    &resolved,
+                );
+            }
+        }
+
+        resolved.role = imported.role;
+        if imported.captured_at_ms > 0 {
+            resolved.captured_at_ms = imported.captured_at_ms;
+        }
+        resolved.homography_dx = imported.homography_dx;
+        resolved.homography_dy = imported.homography_dy;
+        resolved.homography_rotation_rad = imported.homography_rotation_rad;
+        Some(resolved)
+    }
 }
 
 fn compute_blake3_hex(bytes: &[u8]) -> String {
@@ -328,9 +406,18 @@ fn write_bytes_atomic(target: &Path, bytes: &[u8]) -> Result<(), AtelierError> {
         fname,
         uuid::Uuid::new_v4().simple()
     ));
-    std::fs::write(&tmp, bytes).map_err(|e| AtelierError::MediaError {
-        reason: format!("Failed writing staging blob {}: {e}", tmp.display()),
-    })?;
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp).map_err(|e| AtelierError::MediaError {
+            reason: format!("Failed creating staging blob {}: {e}", tmp.display()),
+        })?;
+        f.write_all(bytes).and_then(|_| f.sync_data()).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            AtelierError::MediaError {
+                reason: format!("Failed writing staging blob {}: {e}", tmp.display()),
+            }
+        })?;
+    }
     if let Err(e) = std::fs::rename(&tmp, target) {
         let _ = std::fs::remove_file(&tmp);
         return Err(AtelierError::MediaError {

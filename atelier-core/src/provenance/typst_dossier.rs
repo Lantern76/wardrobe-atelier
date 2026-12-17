@@ -944,7 +944,7 @@ pub fn compile_tailor_work_order(
                 DetailPinKind::Craft => "BENCH SPEC",
             };
             let cost_formatted = match p.alteration_cost_minor {
-                Some(c) if c > 0 => format_minor_currency(c, item.financials.currency),
+                Some(c) if c > 0 => format_currency_minor(item.financials.currency, c),
                 _ => "Included".to_string(),
             };
             pin_rows.push(WorkOrderPinRow {
@@ -959,7 +959,7 @@ pub fn compile_tailor_work_order(
     }
 
     let estimated_total_formatted = if total_fee_minor > 0 {
-        format_minor_currency(total_fee_minor, item.financials.currency)
+        format_currency_minor(item.financials.currency, total_fee_minor)
     } else {
         "Bench Quote".to_string()
     };
