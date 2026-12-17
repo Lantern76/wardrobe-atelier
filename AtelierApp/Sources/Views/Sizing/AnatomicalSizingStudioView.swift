@@ -8,7 +8,7 @@ import AtelierCore
 import RiveRuntime
 #endif
 
-// MARK: - Blueprint Archetypes & JSON Specification Models
+// MARK: - Blueprint Archetypes & Pattern Block Specification Models
 
 public enum FitBlueprintArchetypeId: String, CaseIterable, Identifiable, Codable, Sendable {
     case tailoredJacket = "tailored_jacket"
@@ -29,10 +29,10 @@ public enum FitBlueprintArchetypeId: String, CaseIterable, Identifiable, Codable
 
     public var sfSymbol: String {
         switch self {
-        case .tailoredJacket: return "briefcase.fill"
-        case .dressShirt: return "tshirt.fill"
-        case .pleatedTrouser: return "rectangle.split.2x1.fill"
-        case .weltedShoeLast: return "shoe.2.fill"
+        case .tailoredJacket: return "briefcase"
+        case .dressShirt: return "tshirt"
+        case .pleatedTrouser: return "rectangle.split.2x1"
+        case .weltedShoeLast: return "shoe.2"
         }
     }
 
@@ -110,13 +110,13 @@ public enum FitBlueprintCatalogLoader {
     }
 
     private static let builtinFallbackCatalog = FitBlueprintCatalogDocument(
-        schemaVersion: "2.0.0",
-        engine: "AtelierChalkParametricVectorAndRiveBridge",
+        schemaVersion: "3.0.0",
+        engine: "SavilePatternDrafting",
         archetypes: [
             FitBlueprintArchetypeSpec(
                 id: "tailored_jacket",
                 title: "Tailored Jacket",
-                subtitle: "Single-breasted structured lounge coat · Savile Row chalk block",
+                subtitle: "Single-breasted structured lounge coat · Savile Row cutting block",
                 categoryKey: "tailoring",
                 defaultSizeValue: "40R / EU 50",
                 riveArtboardName: "TailoredJacketBlueprint",
@@ -147,7 +147,7 @@ public enum FitBlueprintCatalogLoader {
             FitBlueprintArchetypeSpec(
                 id: "pleated_trouser",
                 title: "Pleated Trouser",
-                subtitle: "High-rise double-pleat tailored trouser · 1.75\" turn-up cuff",
+                subtitle: "High-rise double-pleat tailored trouser · 1.75 in turn-up cuff",
                 categoryKey: "trousers",
                 defaultSizeValue: "34W × 31L",
                 riveArtboardName: "PleatedTrouserBlueprint",
@@ -163,7 +163,7 @@ public enum FitBlueprintCatalogLoader {
             FitBlueprintArchetypeSpec(
                 id: "welted_shoe_last",
                 title: "Welted Shoe Last",
-                subtitle: "Northampton Goodyear-welted Plan + Lateral Profile dual last study",
+                subtitle: "Northampton Goodyear-welted orthographic plan & lateral profile",
                 categoryKey: "footwear",
                 defaultSizeValue: "UK 8.5 E / US 9.5 D",
                 riveArtboardName: "WeltedShoeLastDualBlueprint",
@@ -310,7 +310,6 @@ public enum RetailerSizeChartAnalyzer {
 
             var mm = convertToMillimeters(rawValue: rawNumber, unitToken: explicitUnit, key: entry.key)
 
-            // Double flat/half measurements into full circumference for chest, waist, and thigh
             let explicitlyHalf = matchedSubstring.contains("pit") || matchedSubstring.contains("p2p") || matchedSubstring.contains("half")
             if entry.isCircumferenceOrDoubledWhenFlat {
                 if entry.key == "chestMm" && (explicitlyHalf || mm < 720) {
@@ -321,11 +320,9 @@ public enum RetailerSizeChartAnalyzer {
                     mm *= 2.0
                 }
             } else if entry.key == "hemMm" && mm > 310 {
-                // Convert full hem circumference to flat hem width
                 mm *= 0.5
             }
 
-            // Convert shirt outer crown-to-cuff (~640mm) to CB-to-cuff (~865mm) when analyzing Dress Shirt
             if archetype == .dressShirt && entry.key == "sleeveMm" && mm < 725 {
                 mm += 225.0
             }
@@ -345,9 +342,8 @@ public enum RetailerSizeChartAnalyzer {
         case "in", "inch", "inches", "\"":
             return rawValue * 25.4
         default:
-            // Heuristic unit inference from value magnitude
             if rawValue >= 180 {
-                return rawValue // Already in mm
+                return rawValue
             }
             if key == "hemMm" {
                 return rawValue <= 13.0 ? rawValue * 25.4 : rawValue * 10.0
@@ -366,7 +362,7 @@ public enum RetailerSizeChartAnalyzer {
     }
 }
 
-// MARK: - Anatomical Sizing & Heritage Last Geometry Studio View
+// MARK: - Savile Row & Northampton Fit & Tailor Studio View
 
 public struct AnatomicalSizingStudioView: View {
     @ObservedObject public var store: AtelierStore
@@ -376,9 +372,9 @@ public struct AnatomicalSizingStudioView: View {
     @State private var activeProfileId: String? = nil
     @State private var displayInches: Bool = false
 
-    // Live 120fps Morphing Blueprint Inputs (in millimeters)
+    // Tailor's Block Dimensions (millimeters)
     @State private var dimensionValuesMm: [String: Float] = [:]
-    @State private var profileLabelDraft: String = "Bespoke Tailoring Block"
+    @State private var profileLabelDraft: String = "Savile Lounge Coat"
     @State private var profileValueDraft: String = "40R / EU 50"
     @State private var profileNoteDraft: String = ""
 
@@ -390,11 +386,13 @@ public struct AnatomicalSizingStudioView: View {
     @State private var lastFlatLayResult: FlatLayMeasurementResult? = nil
     @State private var flatLayErrorText: String? = nil
 
-    // Cross-Brand Heritage Last Translation Graph State
+    // 36+ Heritage Footwear Last Comparator State
     @State private var benchmarkLastId: String = "alden-barrie"
     @State private var benchmarkShoeSizeLabel: String = "US 9 D"
-    @State private var targetLastId: String = "eg-82"
+    @State private var targetLastId: String = "cj-325"
+    @State private var selectedMakerFilter: String? = nil
     @State private var includeFootScanInPrediction: Bool = true
+    @State private var isCustomLastSheetPresented: Bool = false
 
     // Retailer Size-Chart Paste & Comparison State
     @State private var retailerChartRawText: String = ""
@@ -408,10 +406,27 @@ public struct AnatomicalSizingStudioView: View {
     }
 
     private var availableHeritageLasts: [LastGeometrySpec] {
-        if !store.heritageLasts.isEmpty {
-            return store.heritageLasts
+        let fetched = store.listHeritageLasts()
+        if !fetched.isEmpty {
+            return fetched
         }
         return Self.fallbackHeritageLasts
+    }
+
+    private var groupedLastsByMaker: [(maker: String, lasts: [LastGeometrySpec])] {
+        let grouped = Dictionary(grouping: availableHeritageLasts, by: \.maker)
+        return grouped.keys
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+            .map { makerName in
+                let sortedLasts = (grouped[makerName] ?? []).sorted {
+                    $0.lastName.localizedCaseInsensitiveCompare($1.lastName) == .orderedAscending
+                }
+                return (maker: makerName, lasts: sortedLasts)
+            }
+    }
+
+    private var activeBenchmarkLastSpec: LastGeometrySpec? {
+        availableHeritageLasts.first(where: { $0.lastId == benchmarkLastId }) ?? availableHeritageLasts.first
     }
 
     private var activeTargetLastSpec: LastGeometrySpec? {
@@ -449,32 +464,64 @@ public struct AnatomicalSizingStudioView: View {
         )
     }
 
+    private struct CaliperScaleRowModel: Identifiable {
+        let id: String
+        let label: String
+        let deltaMm: Float
+        let verdict: FitZoneVerdict
+        let note: String
+        let idealMinMm: Float
+        let idealMaxMm: Float
+    }
+
+    private func resolvedCaliperScales(from prediction: LastFitPrediction) -> [CaliperScaleRowModel] {
+        let canonicalSpecs: [(label: String, aliases: [String], idealMin: Float, idealMax: Float)] = [
+            ("Toe Box", ["Toe Box", "Toe"], -1.2, 2.4),
+            ("Ball Width", ["Forefoot / Ball", "Ball Width", "Ball"], -1.2, 2.5),
+            ("Instep", ["Instep / Vamp", "Instep"], -1.1, 2.2),
+            ("Heel Cup", ["Heel Cup", "Heel"], -1.1, 1.8)
+        ]
+
+        return canonicalSpecs.enumerated().map { index, spec in
+            let matched = prediction.zones.first { zone in
+                spec.aliases.contains { zone.zoneName.caseInsensitiveCompare($0) == .orderedSame }
+            } ?? (index < prediction.zones.count ? prediction.zones[index] : nil)
+
+            return CaliperScaleRowModel(
+                id: spec.label,
+                label: spec.label,
+                deltaMm: matched?.deltaMm ?? 0.0,
+                verdict: matched?.verdict ?? .tailoredIdeal,
+                note: matched?.note ?? "Calibrated cordwainer tolerance.",
+                idealMinMm: spec.idealMin,
+                idealMaxMm: spec.idealMax
+            )
+        }
+    }
+
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                studioTopHeaderBar
-                savedProfilesStrip
-                mainBlueprintAndControlsSplit
-                fiducialFlatLayCalibrationCard
-
-                if selectedArchetype == .weltedShoeLast {
-                    heritageLastTranslationCard
-                } else {
-                    retailerSizeChartAnalyzerCard
-                }
-
-                // Keep both cross-brand last graph and retailer size-chart analyzer reachable in 1 click
-                if selectedArchetype == .weltedShoeLast {
-                    retailerSizeChartAnalyzerCard
-                } else {
-                    heritageLastTranslationCard
-                }
+            VStack(alignment: .leading, spacing: 24) {
+                studioMastheadHeader
+                anatomicalTailoringLedgerPlinth
+                patternDraftingAndTapePlinth
+                heritageLastComparatorPlinth
+                garmentSizeChartComparatorPlinth
+                fiducialFlatLayCalibrationPlinth
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 18)
+            .padding(.top, 76)
+            .padding(.horizontal, 28)
+            .padding(.bottom, 44)
         }
         .onAppear {
             initializeInitialBlueprintState()
+        }
+        .sheet(isPresented: $isCustomLastSheetPresented) {
+            CustomHeritageLastEditorSheet(store: store) { savedSpec in
+                targetLastId = savedSpec.lastId
+                selectedMakerFilter = savedSpec.maker
+            }
+            .environment(\.atelierPalette, palette)
         }
         .fileImporter(
             isPresented: $isFlatLayImporterPresented,
@@ -489,278 +536,528 @@ public struct AnatomicalSizingStudioView: View {
         }
     }
 
-    // MARK: - Top Studio Header & Archetype Selector
+    // MARK: - 1. Savile Row & Northampton Masthead
 
-    private var studioTopHeaderBar: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("BESPOKE PATTERNMAKER & HERITAGE LAST STUDIO")
-                    .font(AtelierTypography.sectionEyebrow)
-                    .tracking(0.7)
-                    .foregroundStyle(palette.accentLeather)
+    private var studioMastheadHeader: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .lastTextBaseline, spacing: 16) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("SAVILE ROW & NORTHAMPTON · FIT & TAILOR")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.8)
+                        .foregroundStyle(palette.accentGold)
 
-                Text("Anatomical Chalk-on-Linen Fit Blueprints")
-                    .font(AtelierTypography.editorialTitle)
-                    .foregroundStyle(palette.inkPrimary)
-            }
+                    Text("Anatomical & Last Ledger")
+                        .font(AtelierTypography.folioDisplayTitle)
+                        .foregroundStyle(palette.inkPrimary)
+                }
 
-            Spacer()
+                Spacer()
 
-            // Archetype Segmented Tabs
-            HStack(spacing: 4) {
-                ForEach(FitBlueprintArchetypeId.allCases) { arch in
-                    let isSelected = selectedArchetype == arch
+                HStack(spacing: 10) {
+                    // Metric / Imperial Scale Switch
                     Button {
-                        switchToArchetype(arch)
+                        displayInches.toggle()
+                        AtelierHaptics.drawerTransition()
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: arch.sfSymbol)
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(arch.shortTabTitle)
-                                .font(AtelierTypography.captionMedium)
+                            Image(systemName: "ruler")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(palette.accentGold)
+                            Text(displayInches ? "IMPERIAL (IN)" : "METRIC (MM)")
+                                .font(AtelierTypography.folioIndex)
+                                .tracking(0.8)
+                                .foregroundStyle(palette.inkPrimary)
                         }
-                        .foregroundStyle(isSelected ? palette.canvas : palette.inkPrimary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(isSelected ? palette.inkPrimary : Color.clear)
-                        )
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderStrong, lineWidth: 0.85))
                     }
                     .buttonStyle(.plain)
+
+                    // Pop-Out Tailor's Quick-Card (`NSPanel`)
+                    Button {
+                        TearOffPanelController.shared.toggleSizingQuickCard(store: store)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "pip.exit")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(palette.accentGold)
+                            Text("Tailor Quick-Card")
+                                .font(AtelierTypography.captionMedium)
+                                .foregroundStyle(palette.inkPrimary)
+                        }
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceElevated))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.accentGold.opacity(0.55), lineWidth: 0.9))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Float always-on-top Tailor's Sizing Quick-Card beside your browser")
                 }
             }
-            .padding(4)
-            .background(RoundedRectangle(cornerRadius: 10).fill(palette.surfaceInset))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderHairline, lineWidth: 1))
 
-            // Millimeter / Inch Toggle
-            Button {
-                displayInches.toggle()
-                AtelierHaptics.drawerTransition()
-            } label: {
-                Text(displayInches ? "INCHES (in)" : "MILLIMETERS (mm)")
-                    .font(AtelierTypography.monoSmall)
-                    .foregroundStyle(palette.inkPrimary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(palette.surfaceInset))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.borderStrong, lineWidth: 1))
+            // Crisp Typographic Baseline Archetype Toggle
+            VStack(spacing: 0) {
+                HStack(spacing: 26) {
+                    ForEach(Array(FitBlueprintArchetypeId.allCases.enumerated()), id: \.element.id) { index, arch in
+                        let isSelected = selectedArchetype == arch
+                        Button {
+                            switchToArchetype(arch)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 7) {
+                                    Text(String(format: "0%d", index + 1))
+                                        .font(AtelierTypography.folioIndex)
+                                        .foregroundStyle(isSelected ? palette.accentGold : palette.inkTertiary)
+
+                                    Text(arch.shortTabTitle)
+                                        .font(AtelierTypography.serif(size: 15.5, weight: isSelected ? .medium : .regular))
+                                        .foregroundStyle(isSelected ? palette.inkPrimary : palette.inkSecondary)
+                                }
+
+                                Rectangle()
+                                    .fill(isSelected ? palette.accentGold : Color.clear)
+                                    .frame(height: 1.5)
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Spacer()
+                }
+
+                Rectangle()
+                    .fill(palette.borderHairline)
+                    .frame(height: 0.75)
             }
-            .buttonStyle(.plain)
         }
     }
 
-    // MARK: - Saved Vault Sizing Profiles Strip
+    // MARK: - 2. Rule-Separated Anatomical & Tailoring Profile (`store.sizes`) Ledger
 
-    private var savedProfilesStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
+    private var anatomicalTailoringLedgerPlinth: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Plinth Header
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("ANATOMICAL & TAILORING PROFILES")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.5)
+                        .foregroundStyle(palette.accentGold)
+
+                    Text("Recorded body & garment benchmarks across tailoring, shirting, trousers, and footwear.")
+                        .font(AtelierTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+
+                Spacer()
+
+                Text("\(store.sizes.count) RECORDED")
+                    .font(AtelierTypography.folioIndex)
+                    .foregroundStyle(palette.inkTertiary)
+
                 Button {
                     startNewBlueprintProfile(for: selectedArchetype)
+                    AtelierHaptics.drawerTransition()
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.accentLeather)
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10.5, weight: .semibold))
                         Text("New \(selectedArchetype.shortTabTitle) Block")
                             .font(AtelierTypography.captionMedium)
-                            .foregroundStyle(palette.inkPrimary)
                     }
+                    .foregroundStyle(activeProfileId == nil ? palette.canvas : palette.inkPrimary)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 6.5)
                     .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(activeProfileId == nil ? palette.accentLeather.opacity(0.14) : palette.surfaceInset)
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(activeProfileId == nil ? palette.inkPrimary : palette.surfaceInset)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(activeProfileId == nil ? palette.accentLeather : palette.borderHairline, lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 3)
+                            .strokeBorder(activeProfileId == nil ? palette.inkPrimary : palette.borderStrong, lineWidth: 0.85)
                     )
                 }
                 .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
 
-                ForEach(store.sizes, id: \.id) { profile in
+            Rectangle()
+                .fill(palette.borderHairline)
+                .frame(height: 0.75)
+
+            if store.sizes.isEmpty {
+                HStack(spacing: 12) {
+                    Text("No tailoring profiles recorded yet. Adjust the cutting block below and save your first benchmark.")
+                        .font(AtelierTypography.serifItalic(size: 14.5))
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 18)
+            } else {
+                // Column Headers
+                HStack(spacing: 0) {
+                    Text("FOLIO")
+                        .frame(width: 58, alignment: .leading)
+                    verticalRule(height: 14)
+                    Text("PROFILE & CATEGORY")
+                        .padding(.leading, 12)
+                        .frame(width: 220, alignment: .leading)
+                    verticalRule(height: 14)
+                    Text("STAMPED SIZE")
+                        .padding(.leading, 12)
+                        .frame(width: 165, alignment: .leading)
+                    verticalRule(height: 14)
+                    Text("KEY MEASUREMENTS")
+                        .padding(.leading, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    verticalRule(height: 14)
+                    Text("TAILOR NOTES")
+                        .padding(.leading, 12)
+                        .frame(width: 210, alignment: .leading)
+                    verticalRule(height: 14)
+                    Text("ACTIONS")
+                        .frame(width: 96, alignment: .trailing)
+                }
+                .font(AtelierTypography.architecturalEyebrow)
+                .tracking(1.1)
+                .foregroundStyle(palette.inkTertiary)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 9)
+                .background(palette.surfaceInset.opacity(0.65))
+
+                Rectangle()
+                    .fill(palette.borderHairline)
+                    .frame(height: 0.75)
+
+                ForEach(Array(store.sizes.enumerated()), id: \.element.id) { index, profile in
                     let isSelected = activeProfileId == profile.id
-                    Button {
-                        loadSizingProfile(profile)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: FitBlueprintArchetypeId.infer(from: profile.category).sfSymbol)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(isSelected ? palette.accentLeather : palette.inkSecondary)
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) {
+                            Text(String(format: "№ %02d", index + 1))
+                                .font(AtelierTypography.folioIndex)
+                                .foregroundStyle(isSelected ? palette.accentGold : palette.inkTertiary)
+                                .frame(width: 58, alignment: .leading)
 
-                            VStack(alignment: .leading, spacing: 1) {
+                            verticalRule(height: 28)
+
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(profile.label)
-                                    .font(AtelierTypography.captionMedium)
+                                    .font(AtelierTypography.cardTitle)
                                     .foregroundStyle(palette.inkPrimary)
-                                Text(profile.value)
-                                    .font(AtelierTypography.monoSmall)
-                                    .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(1)
+                                Text(profile.category.displayLabel.uppercased())
+                                    .font(AtelierTypography.architecturalEyebrow)
+                                    .tracking(0.9)
+                                    .foregroundStyle(palette.inkTertiary)
                             }
+                            .padding(.leading, 12)
+                            .frame(width: 220, alignment: .leading)
+
+                            verticalRule(height: 28)
+
+                            Text(profile.value)
+                                .font(AtelierTypography.ledgerNumber)
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(1)
+                                .padding(.leading, 12)
+                                .frame(width: 165, alignment: .leading)
+
+                            verticalRule(height: 28)
+
+                            Text(formattedProfileDimensionsSummary(profile))
+                                .font(AtelierTypography.folioIndex)
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(1)
+                                .padding(.leading, 12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            verticalRule(height: 28)
+
+                            Text(profile.note.isEmpty ? "—" : profile.note)
+                                .font(AtelierTypography.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(1)
+                                .padding(.leading, 12)
+                                .frame(width: 210, alignment: .leading)
+
+                            verticalRule(height: 28)
+
+                            HStack(spacing: 8) {
+                                Button {
+                                    loadSizingProfile(profile)
+                                    AtelierHaptics.drawerTransition()
+                                } label: {
+                                    Text(isSelected ? "Editing" : "Edit")
+                                        .font(AtelierTypography.architecturalEyebrow)
+                                        .tracking(0.8)
+                                        .foregroundStyle(isSelected ? palette.accentGold : palette.inkPrimary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 2.5)
+                                                .fill(isSelected ? palette.accentGold.opacity(0.14) : palette.surfaceInset)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 2.5)
+                                                .strokeBorder(isSelected ? palette.accentGold.opacity(0.6) : palette.borderHairline, lineWidth: 0.75)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    let deletingActive = (activeProfileId == profile.id)
+                                    store.deleteSizingProfile(id: profile.id)
+                                    if deletingActive {
+                                        startNewBlueprintProfile(for: selectedArchetype)
+                                    }
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(palette.dangerCrimson.opacity(0.85))
+                                        .frame(width: 24, height: 24)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Remove sizing profile")
+                            }
+                            .frame(width: 96, alignment: .trailing)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isSelected ? palette.surfaceElevated : palette.surfaceInset)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(isSelected ? palette.accentLeather : palette.borderHairline, lineWidth: isSelected ? 1.4 : 1.0)
-                        )
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(isSelected ? palette.accentGold.opacity(palette.isDark ? 0.08 : 0.05) : Color.clear)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            loadSizingProfile(profile)
+                            AtelierHaptics.drawerTransition()
+                        }
+
+                        if index < store.sizes.count - 1 {
+                            Rectangle()
+                                .fill(palette.borderHairline)
+                                .frame(height: 0.75)
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .atelierCard(cornerRadius: 4)
     }
 
-    // MARK: - Split Drafting Platen & 120fps Tailor's-Tape Controls
+    private func formattedProfileDimensionsSummary(_ profile: SizingProfile) -> String {
+        func fmt(_ label: String, _ val: Float?) -> String? {
+            guard let mm = val else { return nil }
+            if displayInches {
+                return String(format: "%@ %.1f\"", label, mm / 25.4)
+            }
+            return String(format: "%@ %.0f mm", label, mm)
+        }
+        let parts = [
+            fmt("Chest", profile.chestMm),
+            fmt("Shld", profile.shoulderMm),
+            fmt("Slv", profile.sleeveMm),
+            fmt("Waist", profile.waistMm),
+            fmt("Rise", profile.riseMm),
+            fmt("Inseam", profile.inseamMm),
+            fmt("Foot", profile.footLengthMm),
+            fmt("Ball", profile.ballGirthMm)
+        ].compactMap { $0 }
 
-    private var mainBlueprintAndControlsSplit: some View {
-        HStack(alignment: .top, spacing: 18) {
-            // Left: 120fps Chalk-on-Linen Blueprint Platen (+ RiveRuntime bridge when linked)
-            VStack(alignment: .leading, spacing: 10) {
-                ChalkOnLinenBlueprintPlatenView(
+        return parts.isEmpty ? "Standard block defaults" : parts.prefix(4).joined(separator: " · ")
+    }
+
+    // MARK: - 3. Unified Split Plinth: Honed Stone & Gold Blueprint + Tailor's Tape Controls
+
+    private var patternDraftingAndTapePlinth: some View {
+        let spec = activeArchetypeSpec
+
+        return HStack(alignment: .top, spacing: 0) {
+            // Left Column: Honed Stone & Brushed Champagne Gold Blueprint Platen
+            VStack(alignment: .leading, spacing: 0) {
+                HonedStoneBlueprintPlatenView(
                     archetype: selectedArchetype,
-                    spec: activeArchetypeSpec,
+                    spec: spec,
                     dimensionsMm: dimensionValuesMm,
                     displayInches: displayInches,
                     targetLastSpec: activeTargetLastSpec,
                     zoneAssessments: activeBlueprintZoneAssessments
                 )
-                .frame(minHeight: 456)
+                .frame(minHeight: 468)
 
-                fitZoneLegendBar
+                Rectangle()
+                    .fill(palette.borderHairline)
+                    .frame(height: 0.75)
+
+                fitToleranceLegendStrip
             }
             .frame(maxWidth: .infinity)
 
-            // Right: Live Morphing Sliders, Millimeter/Inch Numeric Fields & Vault Persistence
-            blueprintDimensionInspectorPanel
-                .frame(width: 356)
+            Rectangle()
+                .fill(palette.borderHairline)
+                .frame(width: 0.75)
+
+            // Right Column: Inline Tailor's Block Editor
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(activeProfileId == nil ? "NEW CUTTING BLOCK" : "ACTIVE CUTTING BLOCK")
+                            .font(AtelierTypography.architecturalEyebrow)
+                            .tracking(1.4)
+                            .foregroundStyle(palette.accentGold)
+
+                        Text(spec.title)
+                            .font(AtelierTypography.monographTitle)
+                            .foregroundStyle(palette.inkPrimary)
+                    }
+
+                    Spacer()
+
+                    if activeProfileId != nil {
+                        Text("RECORDED")
+                            .font(AtelierTypography.folioIndex)
+                            .foregroundStyle(palette.statusVerdigris)
+                    }
+                }
+
+                Text(spec.subtitle)
+                    .font(AtelierTypography.serifItalic(size: 13.5))
+                    .foregroundStyle(palette.inkSecondary)
+
+                VStack(spacing: 9) {
+                    architecturalTextField(
+                        title: "PROFILE LABEL",
+                        text: $profileLabelDraft,
+                        placeholder: "e.g. Savile Lounge Coat"
+                    )
+                    architecturalTextField(
+                        title: "STAMPED SIZE / FITTING",
+                        text: $profileValueDraft,
+                        placeholder: spec.defaultSizeValue
+                    )
+                }
+
+                Rectangle()
+                    .fill(palette.borderHairline)
+                    .frame(height: 0.75)
+
+                Text("TAILOR'S-TAPE DIMENSIONS")
+                    .font(AtelierTypography.architecturalEyebrow)
+                    .tracking(1.4)
+                    .foregroundStyle(palette.inkSecondary)
+
+                VStack(spacing: 12) {
+                    ForEach(spec.dimensions) { dim in
+                        dimensionControlRow(for: dim)
+                    }
+                }
+
+                architecturalTextField(
+                    title: "ALTERATION & BENCH NOTES",
+                    text: $profileNoteDraft,
+                    placeholder: "e.g. 1.75 in turn-up cuff, high armscye"
+                )
+
+                Rectangle()
+                    .fill(palette.borderHairline)
+                    .frame(height: 0.75)
+
+                HStack(spacing: 8) {
+                    if let existingId = activeProfileId {
+                        Button {
+                            store.deleteSizingProfile(id: existingId)
+                            startNewBlueprintProfile(for: selectedArchetype)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(palette.dangerCrimson)
+                                .frame(width: 32, height: 32)
+                                .background(RoundedRectangle(cornerRadius: 3).fill(palette.dangerCrimson.opacity(0.08)))
+                                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.dangerCrimson.opacity(0.32), lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Delete this tailoring profile")
+                    }
+
+                    Button {
+                        resetActiveArchetypeDefaults()
+                    } label: {
+                        Text("Reset Defaults")
+                            .font(AtelierTypography.captionMedium)
+                            .foregroundStyle(palette.inkSecondary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7.5)
+                            .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button {
+                        persistCurrentSizingProfile()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10.5, weight: .bold))
+                            Text(activeProfileId == nil ? "Save Profile" : "Update Profile")
+                                .font(AtelierTypography.bodyMedium)
+                        }
+                        .foregroundStyle(palette.canvas)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7.5)
+                        .background(RoundedRectangle(cornerRadius: 3).fill(palette.inkPrimary))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(18)
+            .frame(width: 368)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .atelierCard(cornerRadius: 4, isHighlighted: activeProfileId != nil)
+        .overlay {
+            AtelierGoldRegistrationCorners(length: 9, lineWidth: 1.0, inset: 5, opacity: 0.75)
         }
     }
 
-    private var fitZoneLegendBar: some View {
-        HStack(spacing: 14) {
+    private var fitToleranceLegendStrip: some View {
+        HStack(spacing: 18) {
             zoneLegendDot(
                 label: "Tight / Restricted Ease",
                 color: FitZonePalette.color(for: .tight, palette: palette)
             )
             zoneLegendDot(
-                label: "Tailored Ideal",
+                label: "Tailored Tolerance",
                 color: FitZonePalette.color(for: .tailoredIdeal, palette: palette)
             )
             zoneLegendDot(
-                label: "Generous / Relaxed Drape",
+                label: "Generous Drape",
                 color: FitZonePalette.color(for: .relaxedLoose, palette: palette)
             )
             Spacer()
-            Text("Engine: \(FitBlueprintCatalogLoader.sharedCatalog.engine)")
-                .font(AtelierTypography.monoSmall)
+            Text(displayInches ? "CALIBRATED SCALE · INCHES" : "CALIBRATED SCALE · MILLIMETERS")
+                .font(AtelierTypography.folioIndex)
                 .foregroundStyle(palette.inkTertiary)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 9).fill(palette.surfaceInset))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.borderHairline, lineWidth: 1))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(palette.surfaceElevated)
     }
 
     private func zoneLegendDot(label: String, color: Color) -> some View {
         HStack(spacing: 6) {
-            Circle()
-                .fill(color)
-                .frame(width: 8, height: 8)
+            Text("◆")
+                .font(.system(size: 8))
+                .foregroundStyle(color)
             Text(label)
-                .font(AtelierTypography.microBadge)
+                .font(AtelierTypography.caption)
                 .foregroundStyle(palette.inkSecondary)
         }
-    }
-
-    // MARK: - Right-Side Tailor's-Tape Slider & Numeric Inspector
-
-    private var blueprintDimensionInspectorPanel: some View {
-        let spec = activeArchetypeSpec
-
-        return VStack(alignment: .leading, spacing: 13) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(spec.title)
-                    .font(AtelierTypography.cardTitle)
-                    .foregroundStyle(palette.inkPrimary)
-                Text(spec.subtitle)
-                    .font(AtelierTypography.caption)
-                    .foregroundStyle(palette.inkSecondary)
-            }
-
-            VStack(spacing: 8) {
-                compactTextField(title: "Profile Label", text: $profileLabelDraft, placeholder: "e.g. Savile Lounge Coat")
-                compactTextField(title: "Stamped Size / Fit", text: $profileValueDraft, placeholder: spec.defaultSizeValue)
-            }
-
-            Divider().overlay(palette.borderHairline)
-
-            Text("TAILOR'S-TAPE DIMENSIONS (120FPS MORPH)")
-                .font(AtelierTypography.sectionEyebrow)
-                .tracking(0.5)
-                .foregroundStyle(palette.inkSecondary)
-
-            VStack(spacing: 11) {
-                ForEach(spec.dimensions) { dim in
-                    dimensionControlRow(for: dim)
-                }
-            }
-
-            compactTextField(title: "Tailor & Alteration Notes", text: $profileNoteDraft, placeholder: "e.g. 1.75\" cuff, high armscye")
-
-            Divider().overlay(palette.borderHairline)
-
-            HStack(spacing: 8) {
-                if let existingId = activeProfileId {
-                    Button {
-                        store.deleteSizingProfile(id: existingId)
-                        startNewBlueprintProfile(for: selectedArchetype)
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.dangerCrimson)
-                            .frame(width: 32, height: 32)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(palette.dangerCrimson.opacity(0.10)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Delete this saved sizing profile")
-                }
-
-                Button {
-                    resetActiveArchetypeDefaults()
-                } label: {
-                    Text("Reset Block")
-                        .font(AtelierTypography.captionMedium)
-                        .foregroundStyle(palette.inkSecondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(palette.surfaceInset))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.borderHairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                Button {
-                    persistCurrentSizingProfile()
-                } label: {
-                    Label(activeProfileId == nil ? "Save Blueprint" : "Update Blueprint", systemImage: "checkmark.seal.fill")
-                        .font(AtelierTypography.bodySemibold)
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(palette.accentLeather))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(16)
-        .atelierCard(cornerRadius: 14)
     }
 
     private func dimensionControlRow(for dim: FitBlueprintDimensionSpec) -> some View {
@@ -799,17 +1096,17 @@ public struct AnatomicalSizingStudioView: View {
                 HStack(spacing: 4) {
                     TextField("", text: numericBinding)
                         .textFieldStyle(.plain)
-                        .font(AtelierTypography.monoSmall)
-                        .foregroundStyle(palette.accentNavy)
+                        .font(AtelierTypography.folioIndex)
+                        .foregroundStyle(palette.inkPrimary)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 54)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(palette.surfaceInset))
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(palette.borderHairline, lineWidth: 0.8))
+                        .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.75))
 
                     Text(displayInches ? "in" : "mm")
-                        .font(AtelierTypography.monoSmall)
+                        .font(AtelierTypography.folioIndex)
                         .foregroundStyle(palette.inkTertiary)
                 }
             }
@@ -819,298 +1116,496 @@ public struct AnatomicalSizingStudioView: View {
                     value: sliderBinding,
                     in: Double(dim.minMm)...Double(dim.maxMm)
                 )
-                .tint(palette.accentLeather)
+                .tint(palette.accentGold)
 
-                Text(displayInches ? String(format: "%.0fmm", currentMm) : String(format: "%.1f\"", currentMm / 25.4))
-                    .font(AtelierTypography.monoSmall)
+                Text(displayInches ? String(format: "%.0f mm", currentMm) : String(format: "%.1f in", currentMm / 25.4))
+                    .font(AtelierTypography.folioIndex)
                     .foregroundStyle(palette.inkTertiary)
-                    .frame(width: 48, alignment: .trailing)
+                    .frame(width: 52, alignment: .trailing)
             }
         }
     }
 
-    private func compactTextField(title: String, text: Binding<String>, placeholder: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private func architecturalTextField(title: String, text: Binding<String>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(AtelierTypography.microBadge)
-                .foregroundStyle(palette.inkSecondary)
+                .font(AtelierTypography.architecturalEyebrow)
+                .tracking(1.1)
+                .foregroundStyle(palette.inkTertiary)
             TextField(placeholder, text: text)
                 .textFieldStyle(.plain)
                 .font(AtelierTypography.body)
                 .foregroundStyle(palette.inkPrimary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6.5)
-                .background(RoundedRectangle(cornerRadius: 7).fill(palette.surfaceInset))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.borderHairline, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.8))
         }
     }
 
-    // MARK: - Fiducial Camera Flat-Lay Millimeter Measurement Panel
+    // MARK: - 4. 36+ Heritage Footwear Last Comparator & Vernier Caliper Tolerance Scales
 
-    private var fiducialFlatLayCalibrationCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("FIDUCIAL CAMERA FLAT-LAY MEASUREMENT (±2 MM CALIBRATION)")
-                        .font(AtelierTypography.sectionEyebrow)
-                        .tracking(0.6)
-                        .foregroundStyle(palette.accentLeather)
-
-                    Text("Place an ISO ID-1 credit/business card (85.60 × 53.98 mm) or A4 sheet (210 × 297 mm) beside a flat-lay garment and drop the photo here.")
-                        .font(AtelierTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
-                }
-
-                Spacer()
-
-                Picker("Calibration Fiducial", selection: $fiducialStandard) {
-                    Text("ISO ID-1 Card (85.6 × 54.0 mm)").tag(FiducialCalibrationStandard.isoId1Card)
-                    Text("ISO A4 Sheet (210 × 297 mm)").tag(FiducialCalibrationStandard.isoA4Sheet)
-                }
-                .frame(width: 245)
-
-                Button {
-                    isFlatLayImporterPresented = true
-                } label: {
-                    Label(isMeasuringFlatLay ? "Calibrating…" : "Measure Flat-Lay Photo…", systemImage: "viewfinder.rectangular")
-                        .font(AtelierTypography.captionMedium)
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7.5)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(palette.accentNavy))
-                }
-                .buttonStyle(.plain)
-                .disabled(isMeasuringFlatLay)
-            }
-
-            if let result = lastFlatLayResult {
-                HStack(spacing: 12) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .foregroundStyle(palette.statusEmerald)
-
-                    Text(
-                        String(
-                            format: "Calibrated Span: Width %.0f mm (%.1f\") × Length %.0f mm (%.1f\") · Scale %.2f px/mm · Confidence %.0f%%",
-                            result.garmentWidthMm,
-                            result.garmentWidthMm / 25.4,
-                            result.garmentLengthMm,
-                            result.garmentLengthMm / 25.4,
-                            result.pixelsPerMillimeter,
-                            result.fiducialConfidence * 100.0
-                        )
-                    )
-                    .font(AtelierTypography.monoSmall)
-                    .foregroundStyle(palette.inkPrimary)
-
-                    Spacer()
-
-                    Button {
-                        applyFlatLayResultToActiveBlueprint(result)
-                    } label: {
-                        Label("Apply to \(selectedArchetype.shortTabTitle) Blueprint", systemImage: "arrow.up.doc.on.clipboard")
-                            .font(AtelierTypography.microBadge)
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(palette.statusEmerald))
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(11)
-                .background(RoundedRectangle(cornerRadius: 9).fill(palette.statusEmerald.opacity(0.10)))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.statusEmerald.opacity(0.32), lineWidth: 1))
-            }
-
-            if let err = flatLayErrorText {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(palette.dangerCrimson)
-                    Text(err)
-                        .font(AtelierTypography.caption)
-                        .foregroundStyle(palette.inkPrimary)
-                    Spacer()
-                    Button("Dismiss") { flatLayErrorText = nil }
-                        .buttonStyle(.plain)
-                        .font(AtelierTypography.microBadge)
-                        .foregroundStyle(palette.inkSecondary)
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 9).fill(palette.dangerCrimson.opacity(0.10)))
-            }
-        }
-        .padding(16)
-        .atelierCard(cornerRadius: 14, isHighlighted: isFlatLayDropTargeted)
-        .onDrop(of: [UTType.fileURL, UTType.image], isTargeted: $isFlatLayDropTargeted) { providers in
-            handleFlatLayDrop(providers)
-        }
-    }
-
-    // MARK: - Cross-Brand Heritage Last Translation Graph (All 12 Benchmade Lasts)
-
-    private var heritageLastTranslationCard: some View {
+    private var heritageLastComparatorPlinth: some View {
         let lasts = availableHeritageLasts
+        let makerGroups = groupedLastsByMaker
         let prediction = liveLastPrediction
 
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
+        return VStack(alignment: .leading, spacing: 0) {
+            // Section Masthead
+            HStack(alignment: .center, spacing: 14) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("CROSS-BRAND HERITAGE LAST TRANSLATION GRAPH (12 BENCHMADE LASTS)")
-                        .font(AtelierTypography.sectionEyebrow)
-                        .tracking(0.6)
-                        .foregroundStyle(palette.accentLeather)
+                    Text("NORTHAMPTON, MALLORCA & NEW ENGLAND · \(lasts.count) CORDWAINER LASTS")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.6)
+                        .foregroundStyle(palette.accentGold)
 
-                    Text("Translate your owned benchmark last across Northampton, New England, and Pacific Northwest makers with live Plan + Profile zone geometry.")
-                        .font(AtelierTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
+                    Text("Heritage Footwear Last Comparator")
+                        .font(AtelierTypography.monographTitle)
+                        .foregroundStyle(palette.inkPrimary)
                 }
 
                 Spacer()
 
-                Toggle("Fuse Blueprint Foot Length & Ball Girth", isOn: $includeFootScanInPrediction)
+                Toggle("Fuse Recorded Foot Dimensions", isOn: $includeFootScanInPrediction)
                     .toggleStyle(.switch)
-                    .font(AtelierTypography.captionMedium)
+                    .controlSize(.small)
+                    .font(AtelierTypography.caption)
                     .foregroundStyle(palette.inkSecondary)
-            }
 
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Owned Benchmark Last")
-                        .font(AtelierTypography.microBadge)
-                        .foregroundStyle(palette.inkSecondary)
-                    Picker("", selection: $benchmarkLastId) {
-                        ForEach(lasts, id: \.lastId) { spec in
-                            Text("\(spec.maker) · \(spec.lastName) (\(spec.toeShape))").tag(spec.lastId)
+                Button {
+                    isCustomLastSheetPresented = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(palette.accentGold)
+                        Text("+ Add Custom Last")
+                            .font(AtelierTypography.captionMedium)
+                            .foregroundStyle(palette.inkPrimary)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.accentGold.opacity(0.55), lineWidth: 0.85))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(18)
+
+            Rectangle()
+                .fill(palette.borderHairline)
+                .frame(height: 0.75)
+
+            // Benchmark -> Target Selector Strip
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("BENCHMARK CORDWAINER LAST")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.1)
+                        .foregroundStyle(palette.inkTertiary)
+
+                    Picker("Benchmark Last", selection: $benchmarkLastId) {
+                        ForEach(makerGroups, id: \.maker) { group in
+                            Section(header: Text(group.maker)) {
+                                ForEach(group.lasts, id: \.lastId) { spec in
+                                    Text("\(spec.maker) · \(spec.lastName) (\(spec.toeShape))")
+                                        .tag(spec.lastId)
+                                }
+                            }
                         }
                     }
                     .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Benchmark Stamped Size")
-                        .font(AtelierTypography.microBadge)
-                        .foregroundStyle(palette.inkSecondary)
+                Rectangle()
+                    .fill(palette.borderHairline)
+                    .frame(width: 0.75)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("YOUR STAMPED SIZE")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.1)
+                        .foregroundStyle(palette.inkTertiary)
+
                     TextField("US 9 D or UK 8.5 E", text: $benchmarkShoeSizeLabel)
                         .textFieldStyle(.plain)
-                        .font(AtelierTypography.monoSmall)
+                        .font(AtelierTypography.ledgerNumber)
                         .foregroundStyle(palette.inkPrimary)
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(palette.surfaceInset))
-                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.borderHairline, lineWidth: 1))
+                        .padding(.vertical, 5.5)
+                        .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.8))
                 }
-                .frame(width: 175)
+                .padding(16)
+                .frame(width: 195, alignment: .leading)
 
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(palette.accentLeather)
-                    .padding(.top, 16)
+                Rectangle()
+                    .fill(palette.borderHairline)
+                    .frame(width: 0.75)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Target Maker & Last")
-                        .font(AtelierTypography.microBadge)
-                        .foregroundStyle(palette.inkSecondary)
-                    Picker("", selection: $targetLastId) {
-                        ForEach(lasts, id: \.lastId) { spec in
-                            Text("\(spec.maker) · \(spec.lastName) (\(spec.toeShape))").tag(spec.lastId)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("TARGET HOUSE & LAST")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.1)
+                        .foregroundStyle(palette.accentGold)
+
+                    Picker("Target Last", selection: $targetLastId) {
+                        ForEach(makerGroups, id: \.maker) { group in
+                            Section(header: Text(group.maker)) {
+                                ForEach(group.lasts, id: \.lastId) { spec in
+                                    Text("\(spec.maker) · \(spec.lastName) (\(spec.toeShape))")
+                                        .tag(spec.lastId)
+                                }
+                            }
                         }
                     }
                     .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .background(palette.surfaceInset.opacity(0.45))
 
-            // Interactive 12-Last Quick Selector Matrix
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(lasts, id: \.lastId) { spec in
-                        let isTarget = spec.lastId == targetLastId
+            Rectangle()
+                .fill(palette.borderHairline)
+                .frame(height: 0.75)
+
+            // Translation Monograph + Precision Vernier Caliper Tolerance Scales
+            if let pred = prediction {
+                let targetSpec = activeTargetLastSpec
+                let benchSpec = activeBenchmarkLastSpec
+                let scales = resolvedCaliperScales(from: pred)
+
+                HStack(alignment: .top, spacing: 0) {
+                    // Left Column: Recommended Size Translation in Newsreader Serif
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("RECOMMENDED SIZE TRANSLATION")
+                            .font(AtelierTypography.architecturalEyebrow)
+                            .tracking(1.4)
+                            .foregroundStyle(palette.accentGold)
+
+                        Text(pred.recommendedSizeLabel)
+                            .font(AtelierTypography.serif(size: 36, weight: .regular, relativeTo: .largeTitle))
+                            .foregroundStyle(palette.inkPrimary)
+
+                        if let targetSpec {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(targetSpec.maker) · \(targetSpec.lastName) Last")
+                                    .font(AtelierTypography.cardTitle)
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text(targetSpec.toeShape)
+                                    .font(AtelierTypography.serifItalic(size: 14))
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                        }
+
+                        Rectangle()
+                            .fill(palette.goldHairline)
+                            .frame(height: 0.75)
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            if let benchSpec {
+                                HStack {
+                                    Text("BENCHMARK")
+                                        .font(AtelierTypography.architecturalEyebrow)
+                                        .tracking(1.0)
+                                        .foregroundStyle(palette.inkTertiary)
+                                    Spacer()
+                                    Text("\(benchSpec.maker) \(benchSpec.lastName) · \(benchmarkShoeSizeLabel)")
+                                        .font(AtelierTypography.folioIndex)
+                                        .foregroundStyle(palette.inkSecondary)
+                                }
+                            }
+
+                            HStack {
+                                Text("CONFIDENCE")
+                                    .font(AtelierTypography.architecturalEyebrow)
+                                    .tracking(1.0)
+                                    .foregroundStyle(palette.inkTertiary)
+                                Spacer()
+                                Text(String(format: "%.0f%% CALIBRATED", pred.confidenceScore * 100.0))
+                                    .font(AtelierTypography.folioIndex)
+                                    .foregroundStyle(palette.statusVerdigris)
+                            }
+
+                            if let targetSpec {
+                                HStack {
+                                    Text("TOE ALLOWANCE")
+                                        .font(AtelierTypography.architecturalEyebrow)
+                                        .tracking(1.0)
+                                        .foregroundStyle(palette.inkTertiary)
+                                    Spacer()
+                                    Text(String(format: "%.1f mm", targetSpec.toeBoxAllowanceMm))
+                                        .font(AtelierTypography.folioIndex)
+                                        .foregroundStyle(palette.inkSecondary)
+                                }
+                            }
+                        }
+
                         Button {
-                            targetLastId = spec.lastId
                             if selectedArchetype != .weltedShoeLast {
                                 switchToArchetype(.weltedShoeLast)
-                            } else {
-                                AtelierHaptics.drawerTransition()
                             }
                         } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(spec.maker.uppercased())
-                                    .font(AtelierTypography.monoSmall)
-                                    .foregroundStyle(isTarget ? palette.accentLeather : palette.inkTertiary)
-                                Text("\(spec.lastName) Last")
+                            HStack(spacing: 6) {
+                                Image(systemName: "viewfinder")
+                                    .font(.system(size: 10.5))
+                                Text("Inspect Last on Orthographic Platen")
                                     .font(AtelierTypography.captionMedium)
-                                    .foregroundStyle(palette.inkPrimary)
-                                Text(spec.toeShape)
-                                    .font(AtelierTypography.microBadge)
-                                    .foregroundStyle(palette.inkSecondary)
-                                    .lineLimit(1)
                             }
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 7)
-                            .background(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(isTarget ? palette.accentLeather.opacity(0.14) : palette.surfaceInset)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .strokeBorder(isTarget ? palette.accentLeather : palette.borderHairline, lineWidth: isTarget ? 1.35 : 1.0)
-                            )
+                            .foregroundStyle(palette.accentGold)
+                            .padding(.top, 4)
                         }
                         .buttonStyle(.plain)
                     }
+                    .padding(20)
+                    .frame(width: 292, alignment: .leading)
+
+                    Rectangle()
+                        .fill(palette.borderHairline)
+                        .frame(width: 0.75)
+
+                    // Right Column: 4 Precision Vernier Caliper Tolerance Scales
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack {
+                            Text("VERNIER CALIPER TOLERANCE SCALES")
+                                .font(AtelierTypography.architecturalEyebrow)
+                                .tracking(1.4)
+                                .foregroundStyle(palette.inkSecondary)
+                            Spacer()
+                            Text("−5.0 mm   ·   0.0 BENCHMARK   ·   +5.0 mm")
+                                .font(AtelierTypography.folioIndex)
+                                .foregroundStyle(palette.inkTertiary)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 11)
+                        .background(palette.surfaceInset.opacity(0.35))
+
+                        Rectangle()
+                            .fill(palette.borderHairline)
+                            .frame(height: 0.75)
+
+                        ForEach(Array(scales.enumerated()), id: \.element.id) { idx, scale in
+                            vernierCaliperScaleRow(scale: scale)
+                            if idx < scales.count - 1 {
+                                Rectangle()
+                                    .fill(palette.borderHairline)
+                                    .frame(height: 0.75)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
+
+                Rectangle()
+                    .fill(palette.borderHairline)
+                    .frame(height: 0.75)
             }
 
-            if let pred = prediction {
-                HStack(alignment: .center, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("RECOMMENDED STAMPED SIZE")
-                            .font(AtelierTypography.sectionEyebrow)
-                            .foregroundStyle(palette.inkSecondary)
-                        Text(pred.recommendedSizeLabel)
-                            .font(AtelierTypography.kpiMetric)
-                            .foregroundStyle(palette.inkPrimary)
-                        Text(String(format: "Translation Confidence %.0f%%", pred.confidenceScore * 100.0))
-                            .font(AtelierTypography.monoSmall)
-                            .foregroundStyle(palette.statusEmerald)
-                    }
-                    .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 11).fill(palette.surfaceInset))
-                    .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(palette.borderStrong, lineWidth: 1))
+            // Directory of All 36+ Heritage Lasts Grouped by Maker
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("CORDWAINER DIRECTORY BY HOUSE")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.4)
+                        .foregroundStyle(palette.inkSecondary)
 
-                    LazyVGrid(
-                        columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
-                        spacing: 10
-                    ) {
-                        ForEach(pred.zones, id: \.zoneName) { zone in
-                            fitZoneAssessmentBadgeCard(zone: zone)
+                    Spacer()
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            makerFilterTabButton(maker: nil, title: "All Houses (\(makerGroups.count))")
+                            ForEach(makerGroups, id: \.maker) { group in
+                                makerFilterTabButton(maker: group.maker, title: "\(group.maker) (\(group.lasts.count))")
+                            }
+                        }
+                    }
+                }
+
+                let displayedGroups = makerGroups.filter { selectedMakerFilter == nil || $0.maker == selectedMakerFilter }
+
+                VStack(spacing: 0) {
+                    ForEach(Array(displayedGroups.enumerated()), id: \.element.maker) { gIdx, group in
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(group.maker)
+                                    .font(AtelierTypography.cardTitle)
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text("\(group.lasts.count) \(group.lasts.count == 1 ? "last" : "lasts")")
+                                    .font(AtelierTypography.folioIndex)
+                                    .foregroundStyle(palette.inkTertiary)
+                            }
+                            .frame(width: 168, alignment: .leading)
+                            .padding(.top, 4)
+
+                            Rectangle()
+                                .fill(palette.borderHairline)
+                                .frame(width: 0.75)
+
+                            FlowingLastTagsGrid(
+                                lasts: group.lasts,
+                                targetLastId: targetLastId,
+                                benchmarkLastId: benchmarkLastId,
+                                palette: palette
+                            ) { chosen in
+                                targetLastId = chosen.lastId
+                                AtelierHaptics.drawerTransition()
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.vertical, 10)
+
+                        if gIdx < displayedGroups.count - 1 {
+                            Rectangle()
+                                .fill(palette.borderHairline)
+                                .frame(height: 0.75)
                         }
                     }
                 }
             }
+            .padding(18)
         }
-        .padding(18)
-        .atelierCard(cornerRadius: 14)
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .atelierCard(cornerRadius: 4)
+        .overlay {
+            AtelierGoldRegistrationCorners(length: 9, lineWidth: 1.0, inset: 5, opacity: 0.72)
+        }
     }
 
-    // MARK: - Paste Watchlist / Retailer Size-Chart Analyzer Card
+    private func makerFilterTabButton(maker: String?, title: String) -> some View {
+        let isSelected = selectedMakerFilter == maker
+        return Button {
+            selectedMakerFilter = maker
+        } label: {
+            Text(title)
+                .font(AtelierTypography.captionMedium)
+                .foregroundStyle(isSelected ? palette.accentGold : palette.inkSecondary)
+                .padding(.bottom, 2)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(isSelected ? palette.accentGold : Color.clear)
+                        .frame(height: 1.2)
+                }
+        }
+        .buttonStyle(.plain)
+    }
 
-    private var retailerSizeChartAnalyzerCard: some View {
+    private func vernierCaliperScaleRow(scale: CaliperScaleRowModel) -> some View {
+        let verdictTint = FitZonePalette.color(for: scale.verdict, palette: palette)
+        let verdictText = FitZonePalette.label(for: scale.verdict).uppercased()
+        let spanMm: Float = 5.0 // -5.0 mm ... +5.0 mm Vernier caliper window
+        let clampedDelta = min(max(scale.deltaMm, -spanMm), spanMm)
+        let normalizedPos = CGFloat((clampedDelta + spanMm) / (spanMm * 2.0)) // 0.0 ... 1.0
+        let idealStartNorm = CGFloat((min(max(scale.idealMinMm, -spanMm), spanMm) + spanMm) / (spanMm * 2.0))
+        let idealEndNorm = CGFloat((min(max(scale.idealMaxMm, -spanMm), spanMm) + spanMm) / (spanMm * 2.0))
+
+        return HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(scale.label)
+                    .font(AtelierTypography.cardTitle)
+                    .foregroundStyle(palette.inkPrimary)
+                Text(scale.note)
+                    .font(AtelierTypography.caption)
+                    .foregroundStyle(palette.inkSecondary)
+                    .lineLimit(1)
+            }
+            .frame(width: 215, alignment: .leading)
+
+            // Precision Vernier Caliper Ruler Track with Brushed-Gold Diamond (`◆`)
+            GeometryReader { geo in
+                let width = max(40, geo.size.width)
+                let centerY = geo.size.height * 0.5
+                let diamondX = width * normalizedPos
+                let idealX = width * idealStartNorm
+                let idealW = max(4, width * (idealEndNorm - idealStartNorm))
+
+                ZStack(alignment: .leading) {
+                    // Calibrated Tolerance Band + Millimeter Vernier Graduations
+                    Canvas { ctx, size in
+                        let midY = size.height * 0.5
+
+                        // Tailored tolerance band
+                        let bandRect = CGRect(x: idealX, y: midY - 6, width: idealW, height: 12)
+                        ctx.fill(Path(bandRect), with: .color(palette.accentGold.opacity(palette.isDark ? 0.13 : 0.10)))
+                        ctx.stroke(Path(bandRect), with: .color(palette.goldHairline), lineWidth: 0.6)
+
+                        // Baseline caliper axis
+                        var axis = Path()
+                        axis.move(to: CGPoint(x: 0, y: midY))
+                        axis.addLine(to: CGPoint(x: size.width, y: midY))
+                        ctx.stroke(axis, with: .color(palette.borderStrong), lineWidth: 0.85)
+
+                        // Vernier ticks every 0.5 mm (-5.0 to +5.0 -> 20 intervals)
+                        let totalSteps = 20
+                        for step in 0...totalSteps {
+                            let frac = CGFloat(step) / CGFloat(totalSteps)
+                            let x = size.width * frac
+                            let isZero = (step == 10)
+                            let isWholeMm = (step % 2 == 0)
+                            let tickHalf: CGFloat = isZero ? 9.0 : (isWholeMm ? 5.5 : 3.0)
+
+                            var tick = Path()
+                            tick.move(to: CGPoint(x: x, y: midY - tickHalf))
+                            tick.addLine(to: CGPoint(x: x, y: midY + tickHalf))
+                            ctx.stroke(
+                                tick,
+                                with: .color(isZero ? palette.inkPrimary : palette.borderStrong.opacity(isWholeMm ? 0.9 : 0.55)),
+                                lineWidth: isZero ? 1.1 : 0.7
+                            )
+                        }
+                    }
+
+                    // Brushed Champagne Gold Diamond Indicator (`◆`)
+                    Text("◆")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(palette.accentGold)
+                        .shadow(color: palette.cardShadow, radius: 2, x: 0, y: 1)
+                        .position(x: diamondX, y: centerY)
+                }
+            }
+            .frame(height: 28)
+
+            // Exact Millimeter Delta & Verdict Tag
+            HStack(spacing: 8) {
+                Text(String(format: "%+.1f mm", scale.deltaMm))
+                    .font(AtelierTypography.ledgerNumber)
+                    .foregroundStyle(palette.inkPrimary)
+                    .frame(width: 68, alignment: .trailing)
+
+                Text(verdictText)
+                    .font(AtelierTypography.architecturalEyebrow)
+                    .tracking(0.9)
+                    .foregroundStyle(verdictTint)
+                    .frame(width: 72, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+    }
+
+    // MARK: - 5. Garment Size-Chart Comparator Plinth
+
+    private var garmentSizeChartComparatorPlinth: some View {
+        let targetArch = selectedArchetype == .weltedShoeLast ? .tailoredJacket : selectedArchetype
         let parsedZones = RetailerSizeChartAnalyzer.analyze(
             rawText: retailerChartRawText,
-            archetype: selectedArchetype == .weltedShoeLast ? .tailoredJacket : selectedArchetype,
+            archetype: targetArch,
             benchmarkValuesMm: dimensionValuesMm
         )
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("PASTE WATCHLIST / RETAILER SIZE CHART ANALYZER")
-                        .font(AtelierTypography.sectionEyebrow)
-                        .tracking(0.6)
-                        .foregroundStyle(palette.accentLeather)
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("GARMENT MEASUREMENT & SIZE-CHART COMPARATOR")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.5)
+                        .foregroundStyle(palette.accentGold)
 
-                    Text("Paste any online menswear size row (cm, mm, or inches — flat pit-to-pit or full circumference) to highlight Tight / Ideal / Generous zones directly on the blueprint.")
+                    Text("Paste any clothier or haberdasher measurement row (mm, cm, or inches) to evaluate ease against your cutting block.")
                         .font(AtelierTypography.caption)
                         .foregroundStyle(palette.inkSecondary)
                 }
@@ -1126,13 +1621,13 @@ public struct AnatomicalSizingStudioView: View {
                         AtelierHaptics.drawerTransition()
                     }
                 } label: {
-                    Label("Paste Clipboard", systemImage: "doc.on.clipboard")
+                    Label("Paste Spec", systemImage: "doc.on.clipboard")
                         .font(AtelierTypography.captionMedium)
                         .foregroundStyle(palette.inkPrimary)
                         .padding(.horizontal, 11)
-                        .padding(.vertical, 6.5)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(palette.surfaceInset))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.borderStrong, lineWidth: 1))
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderStrong, lineWidth: 0.85))
                 }
                 .buttonStyle(.plain)
 
@@ -1143,12 +1638,13 @@ public struct AnatomicalSizingStudioView: View {
                     }
                     AtelierHaptics.drawerTransition()
                 } label: {
-                    Text("Load Sample Spec")
+                    Text("Sample Spec")
                         .font(AtelierTypography.captionMedium)
-                        .foregroundStyle(palette.accentNavy)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6.5)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(palette.accentNavy.opacity(0.10)))
+                        .foregroundStyle(palette.accentGold)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 3).fill(palette.accentGold.opacity(0.10)))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.accentGold.opacity(0.45), lineWidth: 0.8))
                 }
                 .buttonStyle(.plain)
 
@@ -1157,7 +1653,7 @@ public struct AnatomicalSizingStudioView: View {
                         retailerChartRawText = ""
                     }
                     .buttonStyle(.plain)
-                    .font(AtelierTypography.captionMedium)
+                    .font(AtelierTypography.caption)
                     .foregroundStyle(palette.inkTertiary)
                 }
             }
@@ -1167,49 +1663,155 @@ public struct AnatomicalSizingStudioView: View {
                 .scrollContentBackground(.hidden)
                 .foregroundStyle(palette.inkPrimary)
                 .padding(10)
-                .frame(height: 68)
-                .background(RoundedRectangle(cornerRadius: 9).fill(palette.surfaceInset))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.borderHairline, lineWidth: 1))
+                .frame(height: 62)
+                .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.8))
 
             if !parsedZones.isEmpty {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 220, maximum: 340), spacing: 10)],
-                    spacing: 10
-                ) {
-                    ForEach(parsedZones, id: \.zoneName) { zone in
-                        fitZoneAssessmentBadgeCard(zone: zone)
+                VStack(spacing: 0) {
+                    ForEach(Array(parsedZones.enumerated()), id: \.element.zoneName) { idx, zone in
+                        let tint = FitZonePalette.color(for: zone.verdict, palette: palette)
+                        HStack(spacing: 14) {
+                            Text("◆")
+                                .font(.system(size: 9))
+                                .foregroundStyle(palette.accentGold)
+                            Text(zone.zoneName)
+                                .font(AtelierTypography.cardTitle)
+                                .foregroundStyle(palette.inkPrimary)
+                                .frame(width: 110, alignment: .leading)
+                            Text(zone.note)
+                                .font(AtelierTypography.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                            Spacer()
+                            Text(String(format: "%+.1f mm · %@", zone.deltaMm, FitZonePalette.label(for: zone.verdict).uppercased()))
+                                .font(AtelierTypography.folioIndex)
+                                .foregroundStyle(tint)
+                        }
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 12)
+
+                        if idx < parsedZones.count - 1 {
+                            Rectangle()
+                                .fill(palette.borderHairline)
+                                .frame(height: 0.75)
+                        }
                     }
                 }
+                .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset.opacity(0.5)))
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.75))
             }
         }
         .padding(18)
-        .atelierCard(cornerRadius: 14)
+        .atelierCard(cornerRadius: 4)
     }
 
-    private func fitZoneAssessmentBadgeCard(zone: FitZoneAssessment) -> some View {
-        let tint = FitZonePalette.color(for: zone.verdict, palette: palette)
-        let verdictLabel = FitZonePalette.label(for: zone.verdict)
+    // MARK: - 6. Flat-Lay Photographic Scale Calibration Plinth
 
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(zone.zoneName)
-                    .font(AtelierTypography.captionMedium)
-                    .foregroundStyle(palette.inkPrimary)
+    private var fiducialFlatLayCalibrationPlinth: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("FLAT-LAY CUTTING TABLE CALIBRATION (±2 MM)")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.5)
+                        .foregroundStyle(palette.accentGold)
+
+                    Text("Place an ISO ID-1 card (85.6 × 54.0 mm) or A4 sheet (210 × 297 mm) beside a flat-lay garment and drop the photograph here.")
+                        .font(AtelierTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+
                 Spacer()
-                Text(String(format: "%+.1f mm · %@", zone.deltaMm, verdictLabel))
-                    .font(AtelierTypography.monoSmall)
-                    .foregroundStyle(tint)
+
+                Picker("Reference Scale", selection: $fiducialStandard) {
+                    Text("ISO ID-1 Card (85.6 × 54.0 mm)").tag(FiducialCalibrationStandard.isoId1Card)
+                    Text("ISO A4 Sheet (210 × 297 mm)").tag(FiducialCalibrationStandard.isoA4Sheet)
+                }
+                .labelsHidden()
+                .frame(width: 230)
+
+                Button {
+                    isFlatLayImporterPresented = true
+                } label: {
+                    Label(isMeasuringFlatLay ? "Calibrating…" : "Measure Flat-Lay Photo…", systemImage: "viewfinder")
+                        .font(AtelierTypography.captionMedium)
+                        .foregroundStyle(palette.canvas)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 3).fill(palette.inkPrimary))
+                }
+                .buttonStyle(.plain)
+                .disabled(isMeasuringFlatLay)
             }
 
-            Text(zone.note)
-                .font(AtelierTypography.caption)
-                .foregroundStyle(palette.inkSecondary)
-                .lineLimit(2)
+            if let result = lastFlatLayResult {
+                HStack(spacing: 12) {
+                    Text("◆")
+                        .font(.system(size: 10))
+                        .foregroundStyle(palette.accentGold)
+
+                    Text(
+                        String(
+                            format: "Measured Span: Width %.0f mm (%.1f in) × Length %.0f mm (%.1f in) · %.2f px/mm",
+                            result.garmentWidthMm,
+                            result.garmentWidthMm / 25.4,
+                            result.garmentLengthMm,
+                            result.garmentLengthMm / 25.4,
+                            result.pixelsPerMillimeter
+                        )
+                    )
+                    .font(AtelierTypography.folioIndex)
+                    .foregroundStyle(palette.inkPrimary)
+
+                    Spacer()
+
+                    Button {
+                        applyFlatLayResultToActiveBlueprint(result)
+                    } label: {
+                        Text("Apply to \(selectedArchetype.shortTabTitle) Block")
+                            .font(AtelierTypography.captionMedium)
+                            .foregroundStyle(palette.accentGold)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 3).fill(palette.accentGold.opacity(0.12)))
+                            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.accentGold.opacity(0.5), lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(11)
+                .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.75))
+            }
+
+            if let err = flatLayErrorText {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(palette.dangerCrimson)
+                    Text(err)
+                        .font(AtelierTypography.caption)
+                        .foregroundStyle(palette.inkPrimary)
+                    Spacer()
+                    Button("Dismiss") { flatLayErrorText = nil }
+                        .buttonStyle(.plain)
+                        .font(AtelierTypography.caption)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 3).fill(palette.dangerCrimson.opacity(0.08)))
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.dangerCrimson.opacity(0.28), lineWidth: 0.75))
+            }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 9).fill(tint.opacity(palette.isDark ? 0.14 : 0.09)))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(tint.opacity(0.38), lineWidth: 1))
+        .padding(18)
+        .atelierCard(cornerRadius: 4, isHighlighted: isFlatLayDropTargeted)
+        .onDrop(of: [UTType.fileURL, UTType.image], isTargeted: $isFlatLayDropTargeted) { providers in
+            handleFlatLayDrop(providers)
+        }
+    }
+
+    private func verticalRule(height: CGFloat) -> some View {
+        Rectangle()
+            .fill(palette.borderHairline)
+            .frame(width: 0.75, height: height)
     }
 
     // MARK: - State Management & Vault Persistence Helpers
@@ -1223,6 +1825,10 @@ public struct AnatomicalSizingStudioView: View {
         if !availableHeritageLasts.contains(where: { $0.lastId == benchmarkLastId }),
            let firstLast = availableHeritageLasts.first {
             benchmarkLastId = firstLast.lastId
+        }
+        if !availableHeritageLasts.contains(where: { $0.lastId == targetLastId }),
+           let fallbackTarget = availableHeritageLasts.dropFirst().first ?? availableHeritageLasts.first {
+            targetLastId = fallbackTarget.lastId
         }
     }
 
@@ -1286,7 +1892,14 @@ public struct AnatomicalSizingStudioView: View {
             benchmarkLastId = benchId
         }
         if arch == .weltedShoeLast && !profile.value.isEmpty {
-            benchmarkShoeSizeLabel = profile.value.replacingOccurrences(of: "(Sample)", with: "").trimmingCharacters(in: .whitespaces)
+            let cleaned = profile.value
+                .replacingOccurrences(of: "(Sample)", with: "")
+                .components(separatedBy: "/")
+                .first?
+                .trimmingCharacters(in: .whitespaces) ?? ""
+            if !cleaned.isEmpty {
+                benchmarkShoeSizeLabel = cleaned
+            }
         }
     }
 
@@ -1425,14 +2038,14 @@ public struct AnatomicalSizingStudioView: View {
         LastGeometrySpec(lastId: "alden-barrie", maker: "Alden", lastName: "Barrie", toeShape: "Rounded Heritage", toeBoxAllowanceMm: 19.2, ballWidthDeltaMm: 2.4, instepHeightDeltaMm: 1.5, heelCupDeltaMm: 1.2, ukToUsOffset: 0.5),
         LastGeometrySpec(lastId: "alden-trubalance", maker: "Alden", lastName: "Trubalance", toeShape: "Generous Moc / Work", toeBoxAllowanceMm: 19.6, ballWidthDeltaMm: 4.2, instepHeightDeltaMm: 2.2, heelCupDeltaMm: 1.5, ukToUsOffset: 0.5),
         LastGeometrySpec(lastId: "alden-aberdeen", maker: "Alden", lastName: "Aberdeen", toeShape: "Tapered Dress Almond", toeBoxAllowanceMm: 13.8, ballWidthDeltaMm: -1.4, instepHeightDeltaMm: -0.8, heelCupDeltaMm: -0.4, ukToUsOffset: 1.0),
-        LastGeometrySpec(lastId: "alden-grant", maker: "Alden", lastName: "Grant", toeShape: "Classic Tailored Almond", toeBoxAllowanceMm: 15.4, ballWidthDeltaMm: 0.4, instepHeightDeltaMm: 0.3, heelCupDeltaMm: 0.0, ukToUsOffset: 1.0),
+        LastGeometrySpec(lastId: "alden-van", maker: "Alden", lastName: "Van", toeShape: "Full-Strap LHS Moc Loafer", toeBoxAllowanceMm: 18.4, ballWidthDeltaMm: 2.0, instepHeightDeltaMm: 1.4, heelCupDeltaMm: 0.8, ukToUsOffset: 0.5),
         LastGeometrySpec(lastId: "cj-325", maker: "Crockett & Jones", lastName: "325", toeShape: "Rounded Country", toeBoxAllowanceMm: 16.2, ballWidthDeltaMm: 1.6, instepHeightDeltaMm: 1.2, heelCupDeltaMm: 0.8, ukToUsOffset: 1.0),
         LastGeometrySpec(lastId: "cj-348", maker: "Crockett & Jones", lastName: "348", toeShape: "Elongated Chiselled", toeBoxAllowanceMm: 18.4, ballWidthDeltaMm: -1.2, instepHeightDeltaMm: -0.6, heelCupDeltaMm: -0.3, ukToUsOffset: 1.0),
-        LastGeometrySpec(lastId: "cj-375", maker: "Crockett & Jones", lastName: "375", toeShape: "Sculpted Heel Country Round", toeBoxAllowanceMm: 16.2, ballWidthDeltaMm: 1.5, instepHeightDeltaMm: 1.0, heelCupDeltaMm: -0.8, ukToUsOffset: 1.0),
+        LastGeometrySpec(lastId: "cj-365", maker: "Crockett & Jones", lastName: "365", toeShape: "High-Walled Country Boot", toeBoxAllowanceMm: 17.4, ballWidthDeltaMm: 2.8, instepHeightDeltaMm: 1.8, heelCupDeltaMm: 0.6, ukToUsOffset: 1.0),
+        LastGeometrySpec(lastId: "carmina-rain", maker: "Carmina", lastName: "Rain", toeShape: "Mediterranean Soft Chisel", toeBoxAllowanceMm: 16.6, ballWidthDeltaMm: 0.9, instepHeightDeltaMm: 1.4, heelCupDeltaMm: -0.3, ukToUsOffset: 1.0),
         LastGeometrySpec(lastId: "eg-202", maker: "Edward Green", lastName: "202", toeShape: "Classic Soft English Round", toeBoxAllowanceMm: 15.2, ballWidthDeltaMm: 0.6, instepHeightDeltaMm: 0.5, heelCupDeltaMm: -0.4, ukToUsOffset: 0.5),
         LastGeometrySpec(lastId: "eg-82", maker: "Edward Green", lastName: "82", toeShape: "Refined Jermyn Almond", toeBoxAllowanceMm: 15.8, ballWidthDeltaMm: -0.8, instepHeightDeltaMm: -0.6, heelCupDeltaMm: -0.6, ukToUsOffset: 0.5),
-        LastGeometrySpec(lastId: "jl-7000", maker: "John Lobb", lastName: "7000", toeShape: "Parisian Sleek Almond", toeBoxAllowanceMm: 15.6, ballWidthDeltaMm: -0.4, instepHeightDeltaMm: -0.3, heelCupDeltaMm: -0.5, ukToUsOffset: 1.0),
-        LastGeometrySpec(lastId: "paraboot-marche", maker: "Paraboot", lastName: "Marche", toeShape: "Generous Norwegian Apron", toeBoxAllowanceMm: 17.0, ballWidthDeltaMm: 3.0, instepHeightDeltaMm: 2.6, heelCupDeltaMm: 1.4, ukToUsOffset: 1.0),
+        LastGeometrySpec(lastId: "trickers-4497s", maker: "Tricker's", lastName: "4497s", toeShape: "Stow Country Brogue Boot", toeBoxAllowanceMm: 16.8, ballWidthDeltaMm: 2.2, instepHeightDeltaMm: 1.8, heelCupDeltaMm: 0.8, ukToUsOffset: 1.0),
         LastGeometrySpec(lastId: "viberg-2030", maker: "Viberg", lastName: "2030", toeShape: "Almond Stitchdown Service", toeBoxAllowanceMm: 18.8, ballWidthDeltaMm: 2.2, instepHeightDeltaMm: 0.8, heelCupDeltaMm: -0.2, ukToUsOffset: 1.0)
     ]
 
@@ -1451,7 +2064,7 @@ public struct AnatomicalSizingStudioView: View {
         let instD = targetSpec.instepHeightDeltaMm
         let heelD = targetSpec.heelCupDeltaMm
 
-        let isUsMaker = targetSpec.maker == "Alden"
+        let isUsMaker = targetSpec.maker == "Alden" || targetSpec.maker == "Grant Stone"
         let recLabel = isUsMaker ? "US 9.5 D" : "UK 8.5 E"
         return LastFitPrediction(
             targetLastId: targetSpec.lastId,
@@ -1467,19 +2080,245 @@ public struct AnatomicalSizingStudioView: View {
     }
 }
 
+// MARK: - Grouped Maker Last Selector Strip
+
+private struct FlowingLastTagsGrid: View {
+    let lasts: [LastGeometrySpec]
+    let targetLastId: String
+    let benchmarkLastId: String
+    let palette: AtelierPalette
+    let onSelectTarget: (LastGeometrySpec) -> Void
+
+    var body: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 158, maximum: 220), spacing: 8)],
+            alignment: .leading,
+            spacing: 8
+        ) {
+            ForEach(lasts, id: \.lastId) { spec in
+                let isTarget = spec.lastId == targetLastId
+                let isBench = spec.lastId == benchmarkLastId
+
+                Button {
+                    onSelectTarget(spec)
+                } label: {
+                    HStack(spacing: 7) {
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            HStack(spacing: 5) {
+                                Text(spec.lastName)
+                                    .font(AtelierTypography.bodyMedium)
+                                    .foregroundStyle(palette.inkPrimary)
+                                if isBench {
+                                    Text("BENCH")
+                                        .font(AtelierTypography.architecturalEyebrow)
+                                        .foregroundStyle(palette.inkTertiary)
+                                }
+                            }
+                            Text(spec.toeShape)
+                                .font(AtelierTypography.caption)
+                                .foregroundStyle(palette.inkSecondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        if isTarget {
+                            Text("◆")
+                                .font(.system(size: 9))
+                                .foregroundStyle(palette.accentGold)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(isTarget ? palette.accentGold.opacity(palette.isDark ? 0.16 : 0.10) : palette.surfaceInset)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3)
+                            .strokeBorder(isTarget ? palette.accentGold : palette.borderHairline, lineWidth: isTarget ? 1.0 : 0.75)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+// MARK: - "+ Add Custom Last" Sheet (`store.saveCustomHeritageLast`)
+
+private struct CustomHeritageLastEditorSheet: View {
+    @ObservedObject var store: AtelierStore
+    let onSaved: (LastGeometrySpec) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.atelierPalette) private var palette
+
+    @State private var maker: String = ""
+    @State private var lastName: String = ""
+    @State private var toeShape: String = "Soft Chiselled Almond"
+    @State private var toeBoxAllowanceMm: Double = 16.2
+    @State private var ballWidthDeltaMm: Double = 0.5
+    @State private var instepHeightDeltaMm: Double = 0.4
+    @State private var heelCupDeltaMm: Double = 0.0
+    @State private var ukToUsOffset: Double = 1.0
+
+    private var canSave: Bool {
+        !maker.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !lastName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("CORDWAINER LAST ARCHIVE")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.5)
+                        .foregroundStyle(palette.accentGold)
+                    Text("Record Custom Footwear Last")
+                        .font(AtelierTypography.monographTitle)
+                        .foregroundStyle(palette.inkPrimary)
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.plain)
+                    .font(AtelierTypography.captionMedium)
+                    .foregroundStyle(palette.inkSecondary)
+            }
+            .padding(22)
+
+            Rectangle()
+                .fill(palette.borderHairline)
+                .frame(height: 0.75)
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    sheetField("CORDWAINER / HOUSE", text: $maker, placeholder: "e.g. St. Crispin's")
+                    sheetField("LAST DESIGNATION", text: $lastName, placeholder: "e.g. Classic / Sailor")
+                }
+
+                sheetField("TOE SILHOUETTE", text: $toeShape, placeholder: "e.g. Viennese Soft Chisel")
+
+                Rectangle()
+                    .fill(palette.borderHairline)
+                    .frame(height: 0.75)
+
+                caliperSlider("Toe Box Allowance", value: $toeBoxAllowanceMm, range: 11.0...23.0, unit: "mm")
+                caliperSlider("Ball Width Delta", value: $ballWidthDeltaMm, range: -4.0...5.0, unit: "mm")
+                caliperSlider("Instep Cone Delta", value: $instepHeightDeltaMm, range: -4.0...5.0, unit: "mm")
+                caliperSlider("Heel Seat Delta", value: $heelCupDeltaMm, range: -3.5...3.5, unit: "mm")
+
+                HStack {
+                    Text("UK → US SCALE OFFSET")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.1)
+                        .foregroundStyle(palette.inkSecondary)
+                    Spacer()
+                    Picker("Offset", selection: $ukToUsOffset) {
+                        Text("+0.5 (US Barries / EG)").tag(0.5)
+                        Text("+1.0 (Standard Northampton UK)").tag(1.0)
+                    }
+                    .labelsHidden()
+                    .frame(width: 240)
+                }
+            }
+            .padding(22)
+
+            Rectangle()
+                .fill(palette.borderHairline)
+                .frame(height: 0.75)
+
+            HStack {
+                Spacer()
+                Button {
+                    saveCustomLast()
+                } label: {
+                    Text("Record Last in Matrix")
+                        .font(AtelierTypography.bodyMedium)
+                        .foregroundStyle(palette.canvas)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8.5)
+                        .background(RoundedRectangle(cornerRadius: 3).fill(canSave ? palette.inkPrimary : palette.inkTertiary))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSave)
+            }
+            .padding(18)
+        }
+        .frame(width: 490)
+        .background(palette.surfaceElevated)
+    }
+
+    private func sheetField(_ label: String, text: Binding<String>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(AtelierTypography.architecturalEyebrow)
+                .tracking(1.1)
+                .foregroundStyle(palette.inkTertiary)
+            TextField(placeholder, text: text)
+                .textFieldStyle(.plain)
+                .font(AtelierTypography.body)
+                .foregroundStyle(palette.inkPrimary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.8))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func caliperSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, unit: String) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(AtelierTypography.captionMedium)
+                .foregroundStyle(palette.inkPrimary)
+                .frame(width: 140, alignment: .leading)
+            Slider(value: value, in: range, step: 0.1)
+                .tint(palette.accentGold)
+            Text(String(format: "%+.1f %@", value.wrappedValue, unit))
+                .font(AtelierTypography.folioIndex)
+                .foregroundStyle(palette.inkSecondary)
+                .frame(width: 72, alignment: .trailing)
+        }
+    }
+
+    private func saveCustomLast() {
+        let cleanMaker = maker.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanLast = lastName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanMaker.isEmpty, !cleanLast.isEmpty else { return }
+
+        let slug = "\(cleanMaker)-\(cleanLast)"
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "-")
+            .replacingOccurrences(of: "'", with: "")
+            .replacingOccurrences(of: "&", with: "and")
+
+        let spec = LastGeometrySpec(
+            lastId: slug,
+            maker: cleanMaker,
+            lastName: cleanLast,
+            toeShape: toeShape.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Tailored Almond" : toeShape,
+            toeBoxAllowanceMm: Float(toeBoxAllowanceMm),
+            ballWidthDeltaMm: Float(ballWidthDeltaMm),
+            instepHeightDeltaMm: Float(instepHeightDeltaMm),
+            heelCupDeltaMm: Float(heelCupDeltaMm),
+            ukToUsOffset: Float(ukToUsOffset)
+        )
+        store.saveCustomHeritageLast(spec)
+        onSaved(spec)
+        dismiss()
+    }
+}
+
 // MARK: - Fit Zone Verdict Color & Label Mapping
 
 private enum FitZonePalette {
     static func color(for verdict: FitZoneVerdict, palette: AtelierPalette) -> Color {
         switch verdict {
         case .tight:
-            // Terracotta Warning
-            return OklchColorEngine.displayP3Color(l: palette.isDark ? 0.67 : 0.56, c: 0.160, hDegrees: 30)
+            return palette.dangerCrimson
         case .tailoredIdeal:
-            // Tailored Emerald / Brass
-            return palette.statusEmerald
+            return palette.statusVerdigris
         case .relaxedLoose:
-            // Savile Navy
             return palette.accentNavy
         }
     }
@@ -1487,15 +2326,15 @@ private enum FitZonePalette {
     static func label(for verdict: FitZoneVerdict) -> String {
         switch verdict {
         case .tight: return "Tight"
-        case .tailoredIdeal: return "Ideal"
+        case .tailoredIdeal: return "Tailored"
         case .relaxedLoose: return "Generous"
         }
     }
 }
 
-// MARK: - 120fps Chalk-on-Linen Parametric Vector Blueprint Platen (+ Optional RiveRuntime Hook)
+// MARK: - Honed Stone & Brushed Champagne Gold Orthographic Vector Blueprint Platen
 
-private struct ChalkOnLinenBlueprintPlatenView: View {
+private struct HonedStoneBlueprintPlatenView: View {
     let archetype: FitBlueprintArchetypeId
     let spec: FitBlueprintArchetypeSpec
     let dimensionsMm: [String: Float]
@@ -1519,7 +2358,7 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
     private func formattedTape(_ key: String, fallback: Float) -> String {
         let mm = valueMm(key, fallback: fallback)
         if displayInches {
-            return String(format: "%.1f\"", mm / 25.4)
+            return String(format: "%.1f in", mm / 25.4)
         }
         return String(format: "%.0f mm", mm)
     }
@@ -1534,17 +2373,13 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
     }
 
     var body: some View {
-        let boardBg = palette.isDark
-            ? OklchColorEngine.displayP3Color(l: 0.185, c: 0.022, hDegrees: 252)
-            : OklchColorEngine.displayP3Color(l: 0.945, c: 0.015, hDegrees: 84)
-        let chalkPrimary = palette.isDark
-            ? Color(.displayP3, red: 0.95, green: 0.94, blue: 0.90)
-            : OklchColorEngine.displayP3Color(l: 0.25, c: 0.045, hDegrees: 252)
-        let chalkSecondary = chalkPrimary.opacity(0.42)
-        let brassTape = OklchColorEngine.displayP3Color(l: palette.isDark ? 0.78 : 0.54, c: 0.130, hDegrees: 72)
+        let stoneSurface = palette.surfaceInset
+        let stoneInk = palette.inkPrimary
+        let seamHairline = palette.inkSecondary.opacity(palette.isDark ? 0.48 : 0.44)
+        let champagneGold = palette.accentGold
 
         ZStack(alignment: .topLeading) {
-            boardBg
+            stoneSurface
 
             #if canImport(RiveRuntime)
             if Bundle.main.url(forResource: "atelier_fit_blueprints", withExtension: "riv") != nil {
@@ -1558,83 +2393,81 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
             #endif
 
             Canvas { context, size in
-                drawDraftingLinenGrid(context: &context, size: size, chalk: chalkPrimary)
+                drawArchitecturalStoneGrid(context: &context, size: size)
 
                 switch archetype {
                 case .tailoredJacket:
                     drawTailoredJacketBlueprint(
                         context: &context,
                         size: size,
-                        chalk: chalkPrimary,
-                        constructionChalk: chalkSecondary,
-                        brassTape: brassTape
+                        stoneInk: stoneInk,
+                        seamHairline: seamHairline,
+                        goldLine: champagneGold
                     )
                 case .dressShirt:
                     drawDressShirtBlueprint(
                         context: &context,
                         size: size,
-                        chalk: chalkPrimary,
-                        constructionChalk: chalkSecondary,
-                        brassTape: brassTape
+                        stoneInk: stoneInk,
+                        seamHairline: seamHairline,
+                        goldLine: champagneGold
                     )
                 case .pleatedTrouser:
                     drawPleatedTrouserBlueprint(
                         context: &context,
                         size: size,
-                        chalk: chalkPrimary,
-                        constructionChalk: chalkSecondary,
-                        brassTape: brassTape
+                        stoneInk: stoneInk,
+                        seamHairline: seamHairline,
+                        goldLine: champagneGold
                     )
                 case .weltedShoeLast:
                     drawWeltedShoeLastDualBlueprint(
                         context: &context,
                         size: size,
-                        chalk: chalkPrimary,
-                        constructionChalk: chalkSecondary,
-                        brassTape: brassTape
+                        stoneInk: stoneInk,
+                        seamHairline: seamHairline,
+                        goldLine: champagneGold
                     )
                 }
             }
 
-            // Corner Bespoke Patternmaker Stamp
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("SAVILE ROW CHALK BLOCK · \(spec.title.uppercased())")
-                        .font(AtelierTypography.monoSmall)
-                        .foregroundStyle(chalkPrimary.opacity(0.82))
+            // Corner Bespoke Cutting Room Folio Title
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("PATTERN BLOCK · \(spec.title.uppercased())")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.5)
+                        .foregroundStyle(champagneGold)
+
                     Text(
                         archetype == .weltedShoeLast
-                            ? "DUAL ORTHOGRAPHIC STUDY · TOP PLAN & LATERAL PROFILE\(targetLastSpec.map { " · \($0.maker.uppercased()) \($0.lastName.uppercased())" } ?? "")"
-                            : "LIVE 120FPS PARAMETRIC PATTERN BLOCK · TRANSLUCENT EASE HALO"
+                            ? "ORTHOGRAPHIC TOP PLAN & LATERAL PROFILE\(targetLastSpec.map { " · \($0.maker.uppercased()) \($0.lastName.uppercased())" } ?? "")"
+                            : "SAVILE ROW CUTTING DRAFT & ALLOWANCE CONTOUR"
                     )
-                    .font(AtelierTypography.microBadge)
-                    .foregroundStyle(chalkPrimary.opacity(0.55))
+                    .font(AtelierTypography.folioIndex)
+                    .foregroundStyle(palette.inkSecondary)
                 }
 
                 Spacer()
 
-                Text(displayInches ? "SCALE: IMPERIAL INCH" : "SCALE: METRIC MM")
-                    .font(AtelierTypography.monoSmall)
-                    .foregroundStyle(brassTape)
+                Text(displayInches ? "UNIT · IN" : "UNIT · MM")
+                    .font(AtelierTypography.folioIndex)
+                    .foregroundStyle(champagneGold)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3.5)
-                    .background(Capsule().fill(brassTape.opacity(0.14)))
+                    .background(RoundedRectangle(cornerRadius: 2.5).fill(palette.surfaceElevated))
+                    .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(palette.goldHairline, lineWidth: 0.75))
             }
-            .padding(14)
+            .padding(18)
             .allowsHitTesting(false)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(palette.borderStrong, lineWidth: 1.2)
-        )
     }
 
-    // MARK: - Drafting Grid & Tailor's-Tape Arrow Primitives
+    // MARK: - Honed Stone Architectural Grid & Champagne Gold Witness Callouts
 
-    private func drawDraftingLinenGrid(context: inout GraphicsContext, size: CGSize, chalk: Color) {
-        let minorStep: CGFloat = 20
-        let majorStep: CGFloat = 100
+    private func drawArchitecturalStoneGrid(context: inout GraphicsContext, size: CGSize) {
+        let minorStep: CGFloat = 24
+        let majorStep: CGFloat = 96
 
         var minorPath = Path()
         var x: CGFloat = 0
@@ -1649,7 +2482,7 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
             minorPath.addLine(to: CGPoint(x: size.width, y: y))
             y += minorStep
         }
-        context.stroke(minorPath, with: .color(chalk.opacity(0.055)), lineWidth: 0.6)
+        context.stroke(minorPath, with: .color(palette.borderHairline.opacity(0.42)), lineWidth: 0.5)
 
         var majorPath = Path()
         x = 0
@@ -1664,7 +2497,7 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
             majorPath.addLine(to: CGPoint(x: size.width, y: y))
             y += majorStep
         }
-        context.stroke(majorPath, with: .color(chalk.opacity(0.11)), lineWidth: 0.85)
+        context.stroke(majorPath, with: .color(palette.borderStrong.opacity(0.45)), lineWidth: 0.75)
     }
 
     private func drawZoneGlow(
@@ -1675,11 +2508,11 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
         guard let verdict = verdict else { return }
         let color = FitZonePalette.color(for: verdict, palette: palette)
         let ellipse = Path(ellipseIn: rect)
-        context.fill(ellipse, with: .color(color.opacity(0.24)))
+        context.fill(ellipse, with: .color(color.opacity(0.16)))
         context.stroke(
             ellipse,
-            with: .color(color.opacity(0.75)),
-            style: StrokeStyle(lineWidth: 1.3, dash: [4, 3])
+            with: .color(color.opacity(0.65)),
+            style: StrokeStyle(lineWidth: 1.0, dash: [4, 3])
         )
     }
 
@@ -1693,11 +2526,11 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
         var line = Path()
         line.move(to: p1)
         line.addLine(to: p2)
-        context.stroke(line, with: .color(color.opacity(0.88)), lineWidth: 1.25)
+        context.stroke(line, with: .color(color.opacity(0.88)), lineWidth: 1.05)
 
         let angle = atan2(p2.y - p1.y, p2.x - p1.x)
-        let headLen: CGFloat = 6.5
-        let headSpread: CGFloat = 0.46
+        let headLen: CGFloat = 5.5
+        let headSpread: CGFloat = 0.44
 
         var heads = Path()
         heads.move(to: p1)
@@ -1710,28 +2543,24 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
         heads.move(to: p2)
         heads.addLine(to: CGPoint(x: p2.x - headLen * cos(angle - headSpread), y: p2.y - headLen * sin(angle - headSpread)))
 
-        // End witness ticks
-        let nx = -sin(angle) * 5.0
-        let ny = cos(angle) * 5.0
+        let nx = -sin(angle) * 4.5
+        let ny = cos(angle) * 4.5
         heads.move(to: CGPoint(x: p1.x - nx, y: p1.y - ny))
         heads.addLine(to: CGPoint(x: p1.x + nx, y: p1.y + ny))
         heads.move(to: CGPoint(x: p2.x - nx, y: p2.y - ny))
         heads.addLine(to: CGPoint(x: p2.x + nx, y: p2.y + ny))
-        context.stroke(heads, with: .color(color), lineWidth: 1.2)
+        context.stroke(heads, with: .color(color), lineWidth: 1.0)
 
         let mid = CGPoint(x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5)
-        let pillW = CGFloat(max(58, label.count * 7 + 12))
-        let pillRect = CGRect(x: mid.x - pillW * 0.5, y: mid.y - 9.5, width: pillW, height: 19)
-        let pillBg = palette.isDark
-            ? Color(.displayP3, red: 0.13, green: 0.15, blue: 0.21).opacity(0.94)
-            : Color(.displayP3, red: 0.98, green: 0.97, blue: 0.94).opacity(0.95)
-        context.fill(Path(roundedRect: pillRect, cornerRadius: 5), with: .color(pillBg))
-        context.stroke(Path(roundedRect: pillRect, cornerRadius: 5), with: .color(color.opacity(0.65)), lineWidth: 0.9)
+        let pillW = CGFloat(max(62, label.count * 7 + 12))
+        let pillRect = CGRect(x: mid.x - pillW * 0.5, y: mid.y - 9.0, width: pillW, height: 18)
+        context.fill(Path(roundedRect: pillRect, cornerRadius: 2.5), with: .color(palette.surfaceElevated.opacity(0.96)))
+        context.stroke(Path(roundedRect: pillRect, cornerRadius: 2.5), with: .color(color.opacity(0.65)), lineWidth: 0.8)
 
         let resolvedText = context.resolve(
             Text(label)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(color)
+                .font(AtelierTypography.folioIndex)
+                .foregroundStyle(palette.inkPrimary)
         )
         context.draw(resolvedText, at: mid, anchor: .center)
     }
@@ -1741,12 +2570,12 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
     private func drawTailoredJacketBlueprint(
         context: inout GraphicsContext,
         size: CGSize,
-        chalk: Color,
-        constructionChalk: Color,
-        brassTape: Color
+        stoneInk: Color,
+        seamHairline: Color,
+        goldLine: Color
     ) {
         let cx = size.width * 0.50
-        let topY = max(78, size.height * 0.17)
+        let topY = max(82, size.height * 0.18)
 
         let shoulderHalf = 66 + normalized("shoulderMm") * 42
         let chestHalf = 62 + normalized("chestMm") * 44
@@ -1762,7 +2591,6 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
         let sleeveSpread: CGFloat = 34
         let cuffW: CGFloat = 25
 
-        // Fit Zone Halos (Retailer Chart Comparator)
         drawZoneGlow(context: &context, rect: CGRect(x: cx - shoulderHalf - 10, y: topY + 2, width: (shoulderHalf + 10) * 2, height: 36), verdict: zoneVerdict(matching: ["Shoulder"]))
         drawZoneGlow(context: &context, rect: CGRect(x: cx - chestHalf - 8, y: scyeY - 14, width: (chestHalf + 8) * 2, height: 48), verdict: zoneVerdict(matching: ["Chest"]))
         drawZoneGlow(context: &context, rect: CGRect(x: cx - waistHalf - 8, y: waistY - 18, width: (waistHalf + 8) * 2, height: 42), verdict: zoneVerdict(matching: ["Waist"]))
@@ -1779,23 +2607,19 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
 
             p.move(to: CGPoint(x: cx - neckHalf, y: topY))
             p.addQuadCurve(to: CGPoint(x: cx + neckHalf, y: topY), control: CGPoint(x: cx, y: topY - 9))
-            // Right shoulder + roped sleeve
             p.addLine(to: CGPoint(x: cx + sh, y: shoulderY))
             p.addQuadCurve(to: cuffEndRight, control: CGPoint(x: cx + sh + sleeveSpread * 0.72, y: shoulderY + sleeveLen * 0.45))
             p.addLine(to: CGPoint(x: cuffEndRight.x - cuffW, y: cuffEndRight.y - 5))
             p.addLine(to: CGPoint(x: cx + ch, y: scyeY))
-            // Right torso suppression & skirt flare
             p.addCurve(
                 to: CGPoint(x: cx + hipH, y: hemY - 10),
                 control1: CGPoint(x: cx + wh, y: waistY),
                 control2: CGPoint(x: cx + hipH, y: waistY + 46)
             )
-            // Rounded bespoke front quarters
             p.addQuadCurve(to: CGPoint(x: cx + 6, y: hemY), control: CGPoint(x: cx + hipH * 0.58, y: hemY + 4))
             p.addLine(to: CGPoint(x: cx, y: waistY + 26))
             p.addLine(to: CGPoint(x: cx - 6, y: hemY))
             p.addQuadCurve(to: CGPoint(x: cx - hipH, y: hemY - 10), control: CGPoint(x: cx - hipH * 0.58, y: hemY + 4))
-            // Left torso
             p.addCurve(
                 to: CGPoint(x: cx - ch, y: scyeY),
                 control1: CGPoint(x: cx - hipH, y: waistY + 46),
@@ -1808,22 +2632,19 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
             return p
         }
 
-        // Translucent Tailor's Ease Envelope
-        let easePath = buildJacketPath(10)
-        context.fill(easePath, with: .color(brassTape.opacity(0.08)))
-        context.stroke(easePath, with: .color(brassTape.opacity(0.32)), style: StrokeStyle(lineWidth: 1.0, dash: [5, 4]))
+        // Brushed Champagne Gold Ease Contour
+        let easePath = buildJacketPath(9)
+        context.fill(easePath, with: .color(goldLine.opacity(0.06)))
+        context.stroke(easePath, with: .color(goldLine.opacity(0.45)), style: StrokeStyle(lineWidth: 0.95, dash: [4, 3]))
 
-        // Primary Chalk Coat Block
+        // Honed Stone Coat Draft
         let mainPath = buildJacketPath(0)
-        context.fill(mainPath, with: .color(chalk.opacity(0.045)))
-        context.stroke(mainPath, with: .color(chalk), lineWidth: 2.0)
+        context.fill(mainPath, with: .color(palette.surfaceElevated.opacity(palette.isDark ? 0.55 : 0.75)))
+        context.stroke(mainPath, with: .color(stoneInk), lineWidth: 1.65)
 
-        // Tailoring Construction Details (Notched Lapels, Armscyes, Welt & Flap Pockets, Center Plumb)
         var details = Path()
-        // Center plumb line
-        details.move(to: CGPoint(x: cx, y: topY - 16))
-        details.addLine(to: CGPoint(x: cx, y: hemY + 14))
-        // Notched lapels rolling to waist buttoning point
+        details.move(to: CGPoint(x: cx, y: topY - 14))
+        details.addLine(to: CGPoint(x: cx, y: hemY + 12))
         details.move(to: CGPoint(x: cx - neckHalf, y: topY))
         details.addLine(to: CGPoint(x: cx - neckHalf - 16, y: topY + 34))
         details.addLine(to: CGPoint(x: cx - neckHalf - 8, y: topY + 38))
@@ -1832,53 +2653,50 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
         details.addLine(to: CGPoint(x: cx + neckHalf + 16, y: topY + 34))
         details.addLine(to: CGPoint(x: cx + neckHalf + 8, y: topY + 38))
         details.addLine(to: CGPoint(x: cx, y: waistY - 6))
-        // Armscye construction curves
         details.move(to: CGPoint(x: cx - shoulderHalf, y: shoulderY))
         details.addQuadCurve(to: CGPoint(x: cx - chestHalf, y: scyeY), control: CGPoint(x: cx - chestHalf + 10, y: shoulderY + 32))
         details.move(to: CGPoint(x: cx + shoulderHalf, y: shoulderY))
         details.addQuadCurve(to: CGPoint(x: cx + chestHalf, y: scyeY), control: CGPoint(x: cx + chestHalf - 10, y: shoulderY + 32))
-        // Barchetta breast welt & hip flap pockets
         details.addRect(CGRect(x: cx + 18, y: scyeY - 12, width: 26, height: 5))
         details.addRoundedRect(in: CGRect(x: cx - waistHalf * 0.78, y: waistY + 32, width: 36, height: 13), cornerSize: CGSize(width: 2, height: 2))
         details.addRoundedRect(in: CGRect(x: cx + waistHalf * 0.78 - 36, y: waistY + 32, width: 36, height: 13), cornerSize: CGSize(width: 2, height: 2))
 
-        context.stroke(details, with: .color(constructionChalk), style: StrokeStyle(lineWidth: 1.1, dash: [4, 3]))
+        context.stroke(details, with: .color(seamHairline), style: StrokeStyle(lineWidth: 0.95, dash: [4, 3]))
 
-        // Live Tailor's-Tape Callouts
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx - shoulderHalf, y: topY - 22),
             to: CGPoint(x: cx + shoulderHalf, y: topY - 22),
             label: "SHLD \(formattedTape("shoulderMm", fallback: 462))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx - chestHalf, y: scyeY + 8),
             to: CGPoint(x: cx + chestHalf, y: scyeY + 8),
             label: "CHEST \(formattedTape("chestMm", fallback: 1080))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx - waistHalf, y: waistY + 6),
             to: CGPoint(x: cx + waistHalf, y: waistY + 6),
             label: "WAIST \(formattedTape("waistMm", fallback: 975))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx + shoulderHalf + 14, y: shoulderY),
             to: CGPoint(x: cx + shoulderHalf + sleeveSpread + 14, y: shoulderY + sleeveLen),
             label: "SLV \(formattedTape("sleeveMm", fallback: 635))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx - shoulderHalf - sleeveSpread - 24, y: topY),
             to: CGPoint(x: cx - shoulderHalf - sleeveSpread - 24, y: hemY),
             label: "LEN \(formattedTape("lengthMm", fallback: 762))",
-            color: brassTape
+            color: goldLine
         )
     }
 
@@ -1887,12 +2705,12 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
     private func drawDressShirtBlueprint(
         context: inout GraphicsContext,
         size: CGSize,
-        chalk: Color,
-        constructionChalk: Color,
-        brassTape: Color
+        stoneInk: Color,
+        seamHairline: Color,
+        goldLine: Color
     ) {
         let cx = size.width * 0.50
-        let topY = max(78, size.height * 0.17)
+        let topY = max(82, size.height * 0.18)
 
         let shoulderHalf = 64 + normalized("shoulderMm") * 40
         let chestHalf = 60 + normalized("chestMm") * 44
@@ -1924,7 +2742,6 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
             p.addLine(to: CGPoint(x: cuffR.x - 22, y: cuffR.y + 4))
             p.addLine(to: CGPoint(x: cx + ch, y: scyeY))
             p.addQuadCurve(to: CGPoint(x: cx + ch * 0.96, y: hemY - 18), control: CGPoint(x: cx + waistH, y: topY + bodyLen * 0.56))
-            // Curved Jermyn Street shirttail hem
             p.addQuadCurve(to: CGPoint(x: cx, y: hemY), control: CGPoint(x: cx + ch * 0.55, y: hemY + 6))
             p.addQuadCurve(to: CGPoint(x: cx - ch * 0.96, y: hemY - 18), control: CGPoint(x: cx - ch * 0.55, y: hemY + 6))
             p.addQuadCurve(to: CGPoint(x: cx - ch, y: scyeY), control: CGPoint(x: cx - waistH, y: topY + bodyLen * 0.56))
@@ -1935,28 +2752,23 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
             return p
         }
 
-        let ease = buildShirtPath(9)
-        context.fill(ease, with: .color(brassTape.opacity(0.07)))
-        context.stroke(ease, with: .color(brassTape.opacity(0.30)), style: StrokeStyle(lineWidth: 1.0, dash: [5, 4]))
+        let ease = buildShirtPath(8)
+        context.fill(ease, with: .color(goldLine.opacity(0.06)))
+        context.stroke(ease, with: .color(goldLine.opacity(0.45)), style: StrokeStyle(lineWidth: 0.95, dash: [4, 3]))
 
         let shirt = buildShirtPath(0)
-        context.fill(shirt, with: .color(chalk.opacity(0.045)))
-        context.stroke(shirt, with: .color(chalk), lineWidth: 1.9)
+        context.fill(shirt, with: .color(palette.surfaceElevated.opacity(palette.isDark ? 0.55 : 0.75)))
+        context.stroke(shirt, with: .color(stoneInk), lineWidth: 1.65)
 
-        // Spread Collar, Split Yoke, Box Placket & Barrel Cuffs
         var details = Path()
-        // Spread collar points
         details.move(to: CGPoint(x: cx - neckHalf, y: topY))
         details.addLine(to: CGPoint(x: cx - neckHalf - 10, y: topY + 22))
         details.addLine(to: CGPoint(x: cx, y: topY + 12))
         details.addLine(to: CGPoint(x: cx + neckHalf + 10, y: topY + 22))
         details.addLine(to: CGPoint(x: cx + neckHalf, y: topY))
-        // Split yoke line
         details.move(to: CGPoint(x: cx - shoulderHalf * 0.92, y: shoulderY + 14))
         details.addLine(to: CGPoint(x: cx + shoulderHalf * 0.92, y: shoulderY + 14))
-        // Center box placket
         details.addRect(CGRect(x: cx - 5, y: topY + 12, width: 10, height: bodyLen - 16))
-        // Barrel cuff seam lines
         let rCuff = CGPoint(x: cx + shoulderHalf + sleeveOut, y: shoulderY + sleeveLen)
         let lCuff = CGPoint(x: cx - shoulderHalf - sleeveOut, y: shoulderY + sleeveLen)
         details.move(to: CGPoint(x: rCuff.x - 4, y: rCuff.y - 20))
@@ -1964,35 +2776,35 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
         details.move(to: CGPoint(x: lCuff.x + 4, y: lCuff.y - 20))
         details.addLine(to: CGPoint(x: lCuff.x + 25, y: lCuff.y - 15))
 
-        context.stroke(details, with: .color(constructionChalk), style: StrokeStyle(lineWidth: 1.1, dash: [4, 3]))
+        context.stroke(details, with: .color(seamHairline), style: StrokeStyle(lineWidth: 0.95, dash: [4, 3]))
 
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx - shoulderHalf, y: topY - 22),
             to: CGPoint(x: cx + shoulderHalf, y: topY - 22),
             label: "YOKE \(formattedTape("shoulderMm", fallback: 465))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx - chestHalf, y: scyeY + 16),
             to: CGPoint(x: cx + chestHalf, y: scyeY + 16),
             label: "CHEST \(formattedTape("chestMm", fallback: 1080))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx, y: topY - 6),
             to: CGPoint(x: cx + shoulderHalf + sleeveOut + 10, y: shoulderY + sleeveLen),
             label: "CB SLV \(formattedTape("sleeveMm", fallback: 865))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx - shoulderHalf - sleeveOut - 20, y: topY),
             to: CGPoint(x: cx - shoulderHalf - sleeveOut - 20, y: hemY),
             label: "LEN \(formattedTape("lengthMm", fallback: 775))",
-            color: brassTape
+            color: goldLine
         )
     }
 
@@ -2001,12 +2813,12 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
     private func drawPleatedTrouserBlueprint(
         context: inout GraphicsContext,
         size: CGSize,
-        chalk: Color,
-        constructionChalk: Color,
-        brassTape: Color
+        stoneInk: Color,
+        seamHairline: Color,
+        goldLine: Color
     ) {
         let cx = size.width * 0.50
-        let topY = max(72, size.height * 0.14)
+        let topY = max(78, size.height * 0.16)
 
         let waistHalf = 52 + normalized("waistMm") * 44
         let riseH = 66 + normalized("riseMm") * 38
@@ -2050,25 +2862,23 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
         }
 
         let ease = buildTrouserPath(7)
-        context.fill(ease, with: .color(brassTape.opacity(0.07)))
-        context.stroke(ease, with: .color(brassTape.opacity(0.30)), style: StrokeStyle(lineWidth: 1.0, dash: [5, 4]))
+        context.fill(ease, with: .color(goldLine.opacity(0.06)))
+        context.stroke(ease, with: .color(goldLine.opacity(0.45)), style: StrokeStyle(lineWidth: 0.95, dash: [4, 3]))
 
         let trouser = buildTrouserPath(0)
-        context.fill(trouser, with: .color(chalk.opacity(0.045)))
-        context.stroke(trouser, with: .color(chalk), lineWidth: 1.95)
+        context.fill(trouser, with: .color(palette.surfaceElevated.opacity(palette.isDark ? 0.55 : 0.75)))
+        context.stroke(trouser, with: .color(stoneInk), lineWidth: 1.65)
 
-        // Waistband, Side Adjusters, Double Forward Pleats, Center Press Creases & 1.75" Turn-Up Cuffs
         var details = Path()
         let bandY = topY + 18
         details.move(to: CGPoint(x: cx - waistHalf - 1, y: bandY))
         details.addLine(to: CGPoint(x: cx + waistHalf + 1, y: bandY))
-        // Extended bearer tab + fly J-stitch
         details.move(to: CGPoint(x: cx, y: topY))
         details.addLine(to: CGPoint(x: cx, y: forkY))
         details.move(to: CGPoint(x: cx + 10, y: bandY))
         details.addLine(to: CGPoint(x: cx + 10, y: forkY - 20))
         details.addQuadCurve(to: CGPoint(x: cx, y: forkY - 10), control: CGPoint(x: cx + 10, y: forkY - 10))
-        // Double forward pleats & full leg press creases
+
         let leftCreaseTop = CGPoint(x: cx - waistHalf * 0.48, y: bandY)
         let leftCreaseBot = CGPoint(x: cx - legSpread - hemW * 0.5, y: hemY)
         let rightCreaseTop = CGPoint(x: cx + waistHalf * 0.48, y: bandY)
@@ -2081,48 +2891,47 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
         details.addLine(to: rightCreaseBot)
         details.move(to: CGPoint(x: rightCreaseTop.x + 10, y: bandY))
         details.addLine(to: CGPoint(x: rightCreaseTop.x + 7, y: bandY + 34))
-        // 1.75" turn-up cuff lines
         details.move(to: CGPoint(x: cx - legSpread - hemW - 2, y: hemY - 14))
         details.addLine(to: CGPoint(x: cx - legSpread + 1, y: hemY - 14))
         details.move(to: CGPoint(x: cx + legSpread - 1, y: hemY - 14))
         details.addLine(to: CGPoint(x: cx + legSpread + hemW + 2, y: hemY - 14))
 
-        context.stroke(details, with: .color(constructionChalk), style: StrokeStyle(lineWidth: 1.1, dash: [5, 3]))
+        context.stroke(details, with: .color(seamHairline), style: StrokeStyle(lineWidth: 0.95, dash: [4, 3]))
 
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx - waistHalf, y: topY - 18),
             to: CGPoint(x: cx + waistHalf, y: topY - 18),
             label: "WAIST \(formattedTape("waistMm", fallback: 865))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx + waistHalf + 26, y: topY),
             to: CGPoint(x: cx + waistHalf + 26, y: forkY),
             label: "RISE \(formattedTape("riseMm", fallback: 295))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx - legSpread - thighW, y: forkY + 18),
             to: CGPoint(x: cx - 2, y: forkY + 18),
             label: "THIGH \(formattedTape("thighMm", fallback: 630))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx - waistHalf - 34, y: forkY),
             to: CGPoint(x: cx - waistHalf - 34, y: hemY),
             label: "INSEAM \(formattedTape("inseamMm", fallback: 787))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: cx + legSpread, y: hemY + 18),
             to: CGPoint(x: cx + legSpread + hemW, y: hemY + 18),
             label: "HEM \(formattedTape("hemMm", fallback: 205))",
-            color: brassTape
+            color: goldLine
         )
     }
 
@@ -2131,18 +2940,17 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
     private func drawWeltedShoeLastDualBlueprint(
         context: inout GraphicsContext,
         size: CGSize,
-        chalk: Color,
-        constructionChalk: Color,
-        brassTape: Color
+        stoneInk: Color,
+        seamHairline: Color,
+        goldLine: Color
     ) {
         let toeShapeLower = (targetLastSpec?.toeShape ?? "almond").lowercased()
-        let chiselFactor: CGFloat = toeShapeLower.contains("chisel") ? 1.0 : (toeShapeLower.contains("almond") || toeShapeLower.contains("sleek") ? 0.55 : 0.15)
+        let chiselFactor: CGFloat = toeShapeLower.contains("chisel") || toeShapeLower.contains("square") ? 1.0 : (toeShapeLower.contains("almond") || toeShapeLower.contains("sleek") ? 0.55 : 0.15)
         let lastBallBonus = CGFloat((targetLastSpec?.ballWidthDeltaMm ?? 0.0) * 1.4)
         let lastInstepBonus = CGFloat((targetLastSpec?.instepHeightDeltaMm ?? 0.0) * 2.0)
 
-        // --- LEFT HALF: TOP PLAN VIEW ---
         let planCx = size.width * 0.25
-        let planTopY = max(84, size.height * 0.17)
+        let planTopY = max(86, size.height * 0.18)
         let planLen = 228 + normalized("footLengthMm") * 68
         let ballHalf = 36 + normalized("ballGirthMm") * 17 + lastBallBonus
         let heelHalf = 24 + normalized("heelWidthMm") * 11
@@ -2151,11 +2959,10 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
         let waistArchY = planTopY + planLen * 0.64
 
         let toeVerdict = zoneVerdict(matching: ["Toe Box"])
-        let ballVerdict = zoneVerdict(matching: ["Forefoot / Ball"])
-        let instepVerdict = zoneVerdict(matching: ["Instep / Vamp"])
+        let ballVerdict = zoneVerdict(matching: ["Forefoot / Ball", "Ball Width"])
+        let instepVerdict = zoneVerdict(matching: ["Instep / Vamp", "Instep"])
         let heelVerdict = zoneVerdict(matching: ["Heel Cup"])
 
-        // Plan Anatomical Fit Zone Glows
         drawZoneGlow(context: &context, rect: CGRect(x: planCx - ballHalf * 0.72, y: planTopY + 2, width: ballHalf * 1.44, height: planLen * 0.24), verdict: toeVerdict)
         drawZoneGlow(context: &context, rect: CGRect(x: planCx - ballHalf - 6, y: ballY - 22, width: (ballHalf + 6) * 2, height: 48), verdict: ballVerdict)
         drawZoneGlow(context: &context, rect: CGRect(x: planCx - ballHalf * 0.75, y: ballY + 26, width: ballHalf * 1.5, height: 46), verdict: instepVerdict)
@@ -2167,13 +2974,11 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
             let hH = heelHalf + weltOutset
             let tipHalf = mixCG(16, 8, chiselFactor) + weltOutset * 0.6
 
-            // Toe tip (chiselled flat-round vs soft country dome)
             p.move(to: CGPoint(x: planCx - tipHalf, y: planTopY + 6 - weltOutset))
             p.addQuadCurve(
                 to: CGPoint(x: planCx + tipHalf, y: planTopY + 6 - weltOutset),
                 control: CGPoint(x: planCx, y: planTopY - (1.0 - chiselFactor) * 9 - weltOutset)
             )
-            // Lateral (outer) forepart -> ball -> sculpted waist -> heel seat
             p.addCurve(
                 to: CGPoint(x: planCx + bH * 1.04, y: ballY + 8),
                 control1: CGPoint(x: planCx + bH * 0.88, y: planTopY + 28),
@@ -2184,12 +2989,10 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
                 control1: CGPoint(x: planCx + bH * 0.92, y: waistArchY - 18),
                 control2: CGPoint(x: planCx + hH * 1.05, y: waistArchY + 28)
             )
-            // Rounded heel seat
             p.addQuadCurve(
                 to: CGPoint(x: planCx - hH, y: planHeelY - 28),
                 control: CGPoint(x: planCx, y: planHeelY + 12 + weltOutset)
             )
-            // Medial (inner arch) sculpted fiddleback waist -> medial ball -> great-toe line
             p.addCurve(
                 to: CGPoint(x: planCx - bH * 0.96, y: ballY),
                 control1: CGPoint(x: planCx - hH * 0.85, y: waistArchY + 24),
@@ -2204,15 +3007,14 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
             return p
         }
 
-        // 360° Goodyear Storm-Welt Stitch Track
+        // 360° Goodyear Welt Track in Brushed Champagne Gold
         let weltPath = buildPlanLast(6.5)
-        context.stroke(weltPath, with: .color(brassTape.opacity(0.55)), style: StrokeStyle(lineWidth: 1.15, dash: [3, 3]))
+        context.stroke(weltPath, with: .color(goldLine.opacity(0.60)), style: StrokeStyle(lineWidth: 1.05, dash: [3, 3]))
 
         let planFeatherline = buildPlanLast(0)
-        context.fill(planFeatherline, with: .color(chalk.opacity(0.05)))
-        context.stroke(planFeatherline, with: .color(chalk), lineWidth: 2.0)
+        context.fill(planFeatherline, with: .color(palette.surfaceElevated.opacity(palette.isDark ? 0.55 : 0.75)))
+        context.stroke(planFeatherline, with: .color(stoneInk), lineWidth: 1.65)
 
-        // Plan centerline & Oxford cap-toe / facing construction lines
         var planDetails = Path()
         planDetails.move(to: CGPoint(x: planCx, y: planTopY - 12))
         planDetails.addLine(to: CGPoint(x: planCx, y: planHeelY + 14))
@@ -2221,39 +3023,38 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
             to: CGPoint(x: planCx + ballHalf * 0.88, y: planTopY + planLen * 0.23),
             control: CGPoint(x: planCx, y: planTopY + planLen * 0.20)
         )
-        context.stroke(planDetails, with: .color(constructionChalk), style: StrokeStyle(lineWidth: 1.0, dash: [4, 3]))
+        context.stroke(planDetails, with: .color(seamHairline), style: StrokeStyle(lineWidth: 0.95, dash: [4, 3]))
 
         let planTitle = context.resolve(
             Text("TOP PLAN · FEATHERLINE & 360° WELT")
-                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(chalk.opacity(0.65))
+                .font(AtelierTypography.folioIndex)
+                .foregroundStyle(palette.inkTertiary)
         )
-        context.draw(planTitle, at: CGPoint(x: planCx, y: size.height - 22), anchor: .center)
+        context.draw(planTitle, at: CGPoint(x: planCx, y: size.height - 20), anchor: .center)
 
-        // Plan Callouts
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: planCx - ballHalf - 26, y: planTopY),
             to: CGPoint(x: planCx - ballHalf - 26, y: planHeelY),
             label: "LEN \(formattedTape("footLengthMm", fallback: 273))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: planCx - ballHalf, y: ballY),
             to: CGPoint(x: planCx + ballHalf, y: ballY),
             label: "BALL \(formattedTape("ballGirthMm", fallback: 248))",
-            color: brassTape
+            color: goldLine
         )
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: planCx - heelHalf, y: planHeelY - 28),
             to: CGPoint(x: planCx + heelHalf, y: planHeelY - 28),
             label: "HEEL \(formattedTape("heelWidthMm", fallback: 66))",
-            color: brassTape
+            color: goldLine
         )
 
-        // --- RIGHT HALF: LATERAL PROFILE VIEW ---
+        // Lateral Profile View
         let profLeftX = size.width * 0.53
         let profLen = 215 + normalized("footLengthMm") * 64
         let profRightX = profLeftX + profLen
@@ -2262,40 +3063,33 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
         let toeBoxH = mixCG(27, 21, chiselFactor)
         let collarTopY = groundY - instepConeH - 42
 
-        // Profile Anatomical Fit Zone Glows
         drawZoneGlow(context: &context, rect: CGRect(x: profLeftX - 4, y: groundY - toeBoxH - 14, width: profLen * 0.25, height: toeBoxH + 16), verdict: toeVerdict)
         drawZoneGlow(context: &context, rect: CGRect(x: profLeftX + profLen * 0.20, y: groundY - 38, width: profLen * 0.24, height: 38), verdict: ballVerdict)
         drawZoneGlow(context: &context, rect: CGRect(x: profLeftX + profLen * 0.32, y: groundY - instepConeH - 8, width: profLen * 0.28, height: 48), verdict: instepVerdict)
         drawZoneGlow(context: &context, rect: CGRect(x: profRightX - 54, y: groundY - 76, width: 56, height: 54), verdict: heelVerdict)
 
         var profilePath = Path()
-        // Toe tip with 11mm bespoke toe spring -> forepart sole -> waist shank -> heel breast & stacked heel
         let toeTip = CGPoint(x: profLeftX, y: groundY - 11)
         profilePath.move(to: toeTip)
         profilePath.addQuadCurve(
             to: CGPoint(x: profLeftX + profLen * 0.34, y: groundY),
             control: CGPoint(x: profLeftX + profLen * 0.16, y: groundY + 1)
         )
-        // Waist arch rise to heel breast
         let heelBreastX = profRightX - 54
         profilePath.addCurve(
             to: CGPoint(x: heelBreastX, y: groundY - 18),
             control1: CGPoint(x: profLeftX + profLen * 0.52, y: groundY),
             control2: CGPoint(x: profLeftX + profLen * 0.64, y: groundY - 16)
         )
-        // Stacked leather heel block
         profilePath.addLine(to: CGPoint(x: heelBreastX, y: groundY))
         profilePath.addLine(to: CGPoint(x: profRightX - 4, y: groundY))
         profilePath.addLine(to: CGPoint(x: profRightX - 2, y: groundY - 22))
-        // Sculpted heel counter curve up to ankle topline
         profilePath.addCurve(
             to: CGPoint(x: profRightX - 14, y: collarTopY + 12),
             control1: CGPoint(x: profRightX + 4, y: groundY - 48),
             control2: CGPoint(x: profRightX - 4, y: collarTopY + 34)
         )
-        // Last cone topline & thimble
         profilePath.addLine(to: CGPoint(x: profLeftX + profLen * 0.58, y: collarTopY))
-        // Instep vamp cone slope down to toe box & toe wall
         profilePath.addCurve(
             to: CGPoint(x: profLeftX + 16, y: groundY - toeBoxH),
             control1: CGPoint(x: profLeftX + profLen * 0.46, y: groundY - instepConeH),
@@ -2304,10 +3098,9 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
         profilePath.addQuadCurve(to: toeTip, control: CGPoint(x: profLeftX - 2, y: groundY - toeBoxH * 0.72))
         profilePath.closeSubpath()
 
-        context.fill(profilePath, with: .color(chalk.opacity(0.05)))
-        context.stroke(profilePath, with: .color(chalk), lineWidth: 2.0)
+        context.fill(profilePath, with: .color(palette.surfaceElevated.opacity(palette.isDark ? 0.55 : 0.75)))
+        context.stroke(profilePath, with: .color(stoneInk), lineWidth: 1.65)
 
-        // Goodyear Welt Line & Quarter/Facing Stitch Lines on Profile
         var profDetails = Path()
         profDetails.move(to: CGPoint(x: profLeftX + 2, y: groundY - 15))
         profDetails.addQuadCurve(
@@ -2319,21 +3112,21 @@ private struct ChalkOnLinenBlueprintPlatenView: View {
             to: CGPoint(x: profLeftX + profLen * 0.44, y: groundY - 12),
             control: CGPoint(x: profLeftX + profLen * 0.42, y: groundY - instepConeH * 0.6)
         )
-        context.stroke(profDetails, with: .color(constructionChalk), style: StrokeStyle(lineWidth: 1.05, dash: [4, 3]))
+        context.stroke(profDetails, with: .color(seamHairline), style: StrokeStyle(lineWidth: 0.95, dash: [4, 3]))
 
         let profTitle = context.resolve(
             Text("LATERAL PROFILE · VAMP CONE & HEEL COUNTER")
-                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(chalk.opacity(0.65))
+                .font(AtelierTypography.folioIndex)
+                .foregroundStyle(palette.inkTertiary)
         )
-        context.draw(profTitle, at: CGPoint(x: profLeftX + profLen * 0.5, y: size.height - 22), anchor: .center)
+        context.draw(profTitle, at: CGPoint(x: profLeftX + profLen * 0.5, y: size.height - 20), anchor: .center)
 
         drawTapeCallout(
             context: &context,
             from: CGPoint(x: profLeftX + profLen * 0.43, y: groundY - 4),
             to: CGPoint(x: profLeftX + profLen * 0.43, y: groundY - instepConeH + 2),
             label: "INSTEP \(formattedTape("instepGirthMm", fallback: 252))",
-            color: brassTape
+            color: goldLine
         )
     }
 

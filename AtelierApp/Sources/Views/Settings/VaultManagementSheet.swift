@@ -1,6 +1,9 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+#if canImport(AtelierCore)
+import AtelierCore
+#endif
 
 public enum VaultSettingsTab: String, CaseIterable, Identifiable {
     case vaultAndBackups = "vault"
@@ -11,17 +14,17 @@ public enum VaultSettingsTab: String, CaseIterable, Identifiable {
 
     public var title: String {
         switch self {
-        case .vaultAndBackups: return "Vault & Backups"
-        case .syncAndDossier: return "P2P Sync & Dossier"
-        case .intelligence: return "On-Device Intelligence"
+        case .vaultAndBackups: return "Archive & Backups"
+        case .syncAndDossier: return "Paired Sync & Dossier"
+        case .intelligence: return "Visual Extensions"
         }
     }
 
     public var sfSymbol: String {
         switch self {
-        case .vaultAndBackups: return "externaldrive.badge.checkmark"
+        case .vaultAndBackups: return "archivebox"
         case .syncAndDossier: return "qrcode.viewfinder"
-        case .intelligence: return "cpu"
+        case .intelligence: return "viewfinder"
         }
     }
 }
@@ -46,52 +49,52 @@ public struct VaultManagementSheet: View {
         VStack(spacing: 0) {
             if !isEmbeddedInSettingsScene {
                 sheetHeader
-                Divider().overlay { palette.borderHairline }
+                Rectangle().fill(palette.goldHairline).frame(height: 0.75)
             }
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 22) {
                     if !isEmbeddedInSettingsScene && selectedTab == .intelligence {
                         IntelligenceSettingsView()
                     } else if !isEmbeddedInSettingsScene && selectedTab == .syncAndDossier {
                         SyncAndProvenanceSettingsView(store: store)
                     } else {
-                        appearanceThemeSection
+                        appearanceAndPrivacySection
                         localVaultAndSnapshotsSection
                         exportBackupsSection
                         importAndPasteSection
                         demoAndDangerZoneSection
                     }
                 }
-                .padding(22)
+                .padding(24)
             }
 
             if !isEmbeddedInSettingsScene {
-                Divider().overlay { palette.borderHairline }
+                Rectangle().fill(palette.borderHairline).frame(height: 1)
 
                 HStack {
-                    Text("100% Offline Local Vault · Zero Telemetry · Content-Addressed BLAKE3")
-                        .font(AtelierTypography.microBadge)
+                    Text("Private Local Archive · Zero Cloud Accounts or Telemetry")
+                        .font(AtelierTypography.folioIndex)
                         .foregroundStyle(palette.inkTertiary)
                     Spacer()
                     Button("Done") {
                         dismiss()
                     }
                     .buttonStyle(.plain)
-                    .font(AtelierTypography.bodySemibold)
+                    .font(AtelierTypography.captionMedium)
                     .foregroundStyle(palette.canvas)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(palette.inkPrimary))
+                    .background(RoundedRectangle(cornerRadius: 3).fill(palette.inkPrimary))
                     .keyboardShortcut(.defaultAction)
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 24)
                 .padding(.vertical, 13)
             }
         }
         .frame(
-            minWidth: isEmbeddedInSettingsScene ? 580 : 650,
-            idealWidth: 650,
+            minWidth: isEmbeddedInSettingsScene ? 580 : 660,
+            idealWidth: 660,
             minHeight: isEmbeddedInSettingsScene ? 520 : 690,
             idealHeight: 690
         )
@@ -117,33 +120,34 @@ public struct VaultManagementSheet: View {
         }
     }
 
-    // MARK: - Header with Segmented Vault / Intelligence Switcher
+    // MARK: - Header
 
     private var sheetHeader: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Local Vault, Backups & On-Device Intelligence")
-                        .font(AtelierTypography.editorialTitle)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("WARDROBE ATELIER · ARCHIVE SETTINGS")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.4)
+                        .foregroundStyle(palette.accentGold)
+                    Text("Appearance, Backups & Private Storage")
+                        .font(AtelierTypography.monographTitle)
                         .foregroundStyle(palette.inkPrimary)
-                    Text("Manage APFS snapshots, portable backups, Display-P3 themes, and opt-in CoreML model packs.")
-                        .font(AtelierTypography.caption)
-                        .foregroundStyle(palette.inkSecondary)
                 }
                 Spacer()
                 Button {
                     dismiss()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(palette.inkSecondary)
                         .frame(width: 28, height: 28)
-                        .background(Circle().fill(palette.surfaceInset))
+                        .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
                 }
                 .buttonStyle(.plain)
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: 22) {
                 ForEach(VaultSettingsTab.allCases) { tab in
                     let active = selectedTab == tab
                     Button {
@@ -151,42 +155,37 @@ public struct VaultManagementSheet: View {
                             selectedTab = tab
                         }
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: tab.sfSymbol)
-                                .font(.system(size: 12, weight: .semibold))
-                            Text(tab.title)
-                                .font(AtelierTypography.captionMedium)
+                        VStack(spacing: 6) {
+                            Text(tab.title.uppercased())
+                                .font(AtelierTypography.architecturalEyebrow)
+                                .tracking(1.1)
+                                .foregroundStyle(active ? palette.inkPrimary : palette.inkSecondary)
+                            Rectangle()
+                                .fill(active ? palette.accentGold : Color.clear)
+                                .frame(height: 1.5)
                         }
-                        .foregroundStyle(active ? palette.canvas : palette.inkSecondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6.5)
-                        .frame(maxWidth: .infinity)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(active ? palette.inkPrimary : Color.clear)
-                        )
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                     .buttonStyle(.plain)
                 }
+                Spacer()
             }
-            .padding(3)
-            .background(RoundedRectangle(cornerRadius: 10).fill(palette.surfaceInset))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderHairline, lineWidth: 1))
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 16)
+        .padding(.horizontal, 24)
+        .padding(.top, 18)
+        .padding(.bottom, 8)
     }
 
-    // MARK: - Theme Switcher (Archival Linen / Candlelit Atelier)
+    // MARK: - Appearance, Discreet Mode & Destination City
 
-    private var appearanceThemeSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("CALIBRATED DISPLAY-P3 APPEARANCE")
-                .font(AtelierTypography.sectionEyebrow)
-                .tracking(0.6)
+    private var appearanceAndPrivacySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("APPEARANCE, DISCREET VALUATIONS & HOME DESTINATION")
+                .font(AtelierTypography.architecturalEyebrow)
+                .tracking(1.2)
                 .foregroundStyle(palette.inkSecondary)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 ForEach(AtelierAppearanceMode.allCases) { mode in
                     let isSelected = store.appearanceMode == mode
                     Button {
@@ -194,10 +193,10 @@ public struct VaultManagementSheet: View {
                             store.appearanceMode = mode
                         }
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 7) {
                             Image(systemName: mode.sfSymbol)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(isSelected ? palette.accentLeather : palette.inkSecondary)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(isSelected ? palette.accentGold : palette.inkSecondary)
                             Text(mode.displayName)
                                 .font(AtelierTypography.captionMedium)
                                 .foregroundStyle(palette.inkPrimary)
@@ -207,17 +206,52 @@ public struct VaultManagementSheet: View {
                         .padding(.vertical, 10)
                         .frame(maxWidth: .infinity)
                         .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isSelected ? palette.accentLeather.opacity(0.12) : palette.surfaceInset)
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(isSelected ? palette.accentGold.opacity(0.11) : palette.surfaceInset)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(isSelected ? palette.accentLeather : palette.borderHairline, lineWidth: isSelected ? 1.5 : 1)
+                            RoundedRectangle(cornerRadius: 3)
+                                .strokeBorder(isSelected ? palette.accentGold : palette.borderHairline, lineWidth: isSelected ? 1.0 : 0.75)
                         )
                     }
                     .buttonStyle(.plain)
                 }
             }
+
+            HStack(spacing: 16) {
+                Toggle(isOn: $store.isDiscreetMode) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Discreet Mode (⌘⇧D)")
+                            .font(AtelierTypography.bodyMedium)
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("Masks purchase prices and total archive valuation when sharing your screen.")
+                            .font(AtelierTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
+                    }
+                }
+                .toggleStyle(.switch)
+
+                Spacer()
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("HOME DESTINATION")
+                        .font(AtelierTypography.architecturalEyebrow)
+                        .tracking(1.0)
+                        .foregroundStyle(palette.inkTertiary)
+                    TextField("New Orleans, LA", text: $store.destinationCityLabel)
+                        .textFieldStyle(.plain)
+                        .font(AtelierTypography.folioIndex)
+                        .foregroundStyle(palette.inkPrimary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .frame(width: 170)
+                        .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.75))
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset.opacity(0.55)))
+            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.75))
         }
     }
 
@@ -225,152 +259,130 @@ public struct VaultManagementSheet: View {
 
     private var localVaultAndSnapshotsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("MACOS LOCAL VAULT & APFS SNAPSHOTS")
-                .font(AtelierTypography.sectionEyebrow)
-                .tracking(0.6)
+            Text("LOCAL STORAGE & INSTANT SNAPSHOTS")
+                .font(AtelierTypography.architecturalEyebrow)
+                .tracking(1.2)
                 .foregroundStyle(palette.inkSecondary)
 
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    Image(systemName: "externaldrive.fill.badge.checkmark")
-                        .font(.system(size: 18))
-                        .foregroundStyle(palette.accentLeather)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Content-Addressed Multimodal Vault")
-                            .font(AtelierTypography.bodySemibold)
-                            .foregroundStyle(palette.inkPrimary)
-                        Text(store.vaultRootURL.path)
-                            .font(AtelierTypography.monoSmall)
-                            .foregroundStyle(palette.inkSecondary)
-                            .textSelection(.enabled)
-                    }
-                    Spacer()
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Wardrobe Archive Directory")
+                        .font(AtelierTypography.bodyMedium)
+                        .foregroundStyle(palette.inkPrimary)
+                    Text(store.vaultRootURL.path)
+                        .font(AtelierTypography.folioIndex)
+                        .foregroundStyle(palette.inkSecondary)
+                        .textSelection(.enabled)
                 }
 
                 HStack(spacing: 10) {
                     Button {
                         store.revealVaultInFinder()
                     } label: {
-                        Label("Reveal Vault in Finder", systemImage: "folder")
+                        Label("Reveal in Finder", systemImage: "folder")
                             .font(AtelierTypography.captionMedium)
                             .foregroundStyle(palette.inkPrimary)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(palette.surfaceElevated))
-                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.borderStrong, lineWidth: 1))
+                            .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderStrong, lineWidth: 0.75))
                     }
                     .buttonStyle(.plain)
 
                     Button {
                         store.createVaultSnapshot(label: "manual")
                     } label: {
-                        Label("Create Instant APFS Snapshot", systemImage: "clock.badge.checkmark")
+                        Label("Create Recovery Snapshot", systemImage: "clock.arrow.circlepath")
                             .font(AtelierTypography.captionMedium)
-                            .foregroundStyle(Color.white)
+                            .foregroundStyle(palette.canvas)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(palette.accentNavy))
+                            .background(RoundedRectangle(cornerRadius: 3).fill(palette.inkPrimary))
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(14)
-            .background(RoundedRectangle(cornerRadius: 11).fill(palette.surfaceInset))
-            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(palette.borderHairline, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset.opacity(0.55)))
+            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.75))
         }
     }
 
-    // MARK: - JSON & CSV Export
+    // MARK: - Archive, JSON & CSV Export
 
     private var exportBackupsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("EXPORT PORTABLE BACKUPS & SIGNED DOSSIER")
-                .font(AtelierTypography.sectionEyebrow)
-                .tracking(0.6)
+            Text("EXPORT PORTABLE ARCHIVES")
+                .font(AtelierTypography.architecturalEyebrow)
+                .tracking(1.2)
                 .foregroundStyle(palette.inkSecondary)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button {
                     runJsonBackupSavePanel(useAtelierExtension: true)
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "shippingbox.and.arrow.backward.fill")
-                            .foregroundStyle(palette.accentLeather)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Export Archive (.atelier)")
-                                .font(AtelierTypography.bodySemibold)
-                                .foregroundStyle(palette.inkPrimary)
-                            Text("QuickLook-enabled full vault backup")
-                                .font(AtelierTypography.microBadge)
-                                .foregroundStyle(palette.inkSecondary)
-                        }
-                        Spacer()
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Archive (.atelier)")
+                            .font(AtelierTypography.bodyMedium)
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("Full backup with macOS QuickLook preview")
+                            .font(AtelierTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
                     }
                     .padding(12)
-                    .frame(maxWidth: .infinity)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(palette.surfaceInset))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderStrong, lineWidth: 1))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.goldHairline, lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
 
                 Button {
                     runJsonBackupSavePanel(useAtelierExtension: false)
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.down.doc.fill")
-                            .foregroundStyle(palette.accentLeather)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Export Backup (.json)")
-                                .font(AtelierTypography.bodySemibold)
-                                .foregroundStyle(palette.inkPrimary)
-                            Text("Portable JSON items, sizes & outfits")
-                                .font(AtelierTypography.microBadge)
-                                .foregroundStyle(palette.inkSecondary)
-                        }
-                        Spacer()
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Portable JSON (.json)")
+                            .font(AtelierTypography.bodyMedium)
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("Structured folios, houses, mills & dossiers")
+                            .font(AtelierTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
                     }
                     .padding(12)
-                    .frame(maxWidth: .infinity)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(palette.surfaceInset))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderStrong, lineWidth: 1))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
 
                 Button {
                     runCsvExportSavePanel()
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "tablecells")
-                            .foregroundStyle(palette.accentNavy)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Spreadsheet (.csv)")
-                                .font(AtelierTypography.bodySemibold)
-                                .foregroundStyle(palette.inkPrimary)
-                            Text("RFC-4180 Numbers / Excel")
-                                .font(AtelierTypography.microBadge)
-                                .foregroundStyle(palette.inkSecondary)
-                        }
-                        Spacer()
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Spreadsheet (.csv)")
+                            .font(AtelierTypography.bodyMedium)
+                            .foregroundStyle(palette.inkPrimary)
+                        Text("Numbers & Excel ledger table")
+                            .font(AtelierTypography.caption)
+                            .foregroundStyle(palette.inkSecondary)
                     }
                     .padding(12)
-                    .frame(maxWidth: .infinity)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(palette.surfaceInset))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.borderStrong, lineWidth: 1))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.75))
                 }
                 .buttonStyle(.plain)
             }
         }
     }
 
-    // MARK: - Import File or Paste Archive / HTML Dashboard / JSON / CSV
+    // MARK: - Import File or Paste Archive
 
     private var importAndPasteSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("IMPORT BACKUP, STANDALONE .HTML DASHBOARD OR CSV")
-                    .font(AtelierTypography.sectionEyebrow)
-                    .tracking(0.6)
+                Text("IMPORT ARCHIVE, HTML DASHBOARD OR SPREADSHEET")
+                    .font(AtelierTypography.architecturalEyebrow)
+                    .tracking(1.2)
                     .foregroundStyle(palette.inkSecondary)
 
                 Spacer()
@@ -378,25 +390,24 @@ public struct VaultManagementSheet: View {
                 Button {
                     isImportFilePickerPresented = true
                 } label: {
-                    Label("Choose .atelier, .html, .json or .csv…", systemImage: "doc.badge.plus")
+                    Label("Select .atelier, .html, .json or .csv…", systemImage: "doc.badge.plus")
                         .font(AtelierTypography.captionMedium)
-                        .foregroundStyle(palette.accentNavy)
+                        .foregroundStyle(palette.accentGold)
                 }
                 .buttonStyle(.plain)
-                .help("Import a .atelier archive, standalone Wardrobe Atelier .html dashboard (preserving embedded photos), .json backup, or .csv spreadsheet.")
             }
 
             TextEditor(text: $rawImportText)
-                .font(AtelierTypography.monoSmall)
+                .font(AtelierTypography.folioIndex)
                 .scrollContentBackground(.hidden)
                 .padding(8)
-                .frame(height: 86)
-                .background(RoundedRectangle(cornerRadius: 9).fill(palette.surfaceInset))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.borderHairline, lineWidth: 1))
+                .frame(height: 82)
+                .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderHairline, lineWidth: 0.75))
 
             HStack {
-                Text("Supports .atelier archives, v1.0/v2.0 .json backups, standalone .html dashboards (preserving embedded photos), or .csv rows.")
-                    .font(AtelierTypography.microBadge)
+                Text("Imports .atelier backups, standalone .html dashboards (preserving embedded photographs), .json, or .csv rows.")
+                    .font(AtelierTypography.caption)
                     .foregroundStyle(palette.inkTertiary)
                 Spacer()
                 Button {
@@ -407,12 +418,12 @@ public struct VaultManagementSheet: View {
                         }
                     }
                 } label: {
-                    Text("Run Paste Import")
+                    Text("Import Text")
                         .font(AtelierTypography.captionMedium)
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(palette.canvas)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(palette.accentLeather))
+                        .background(RoundedRectangle(cornerRadius: 3).fill(palette.inkPrimary))
                 }
                 .buttonStyle(.plain)
                 .disabled(rawImportText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -430,13 +441,13 @@ public struct VaultManagementSheet: View {
                     dismiss()
                 }
             } label: {
-                Label("Load Sample Demo Closet", systemImage: "sparkles")
+                Label("Load Sample Archive", systemImage: "archivebox")
                     .font(AtelierTypography.captionMedium)
                     .foregroundStyle(palette.inkPrimary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(palette.surfaceInset))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.borderStrong, lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: 3).fill(palette.surfaceInset))
+                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(palette.borderStrong, lineWidth: 0.75))
             }
             .buttonStyle(.plain)
 
@@ -448,12 +459,12 @@ public struct VaultManagementSheet: View {
                     dismiss()
                 }
             } label: {
-                Label("Clear Entire Wardrobe", systemImage: "trash")
+                Label("Clear Entire Archive", systemImage: "trash")
                     .font(AtelierTypography.captionMedium)
                     .foregroundStyle(palette.dangerCrimson)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(palette.dangerCrimson.opacity(0.10)))
+                    .background(RoundedRectangle(cornerRadius: 3).fill(palette.dangerCrimson.opacity(0.09)))
             }
             .buttonStyle(.plain)
         }

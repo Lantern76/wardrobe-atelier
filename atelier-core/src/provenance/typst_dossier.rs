@@ -32,8 +32,14 @@ static FONT_JETBRAINS_MONO: &[u8] =
 static APPRAISAL_DOSSIER_TYP: &str =
     include_str!("../../../AtelierApp/Resources/Typst/appraisal_dossier.typ");
 
+/// 1-page Tailor & Cobbler Work-Order Ticket Typst template.
+static TAILOR_WORK_ORDER_TYP: &str =
+    include_str!("../../../AtelierApp/Resources/Typst/tailor_work_order.typ");
+
 const MAIN_TYP_VPATH: &str = "/appraisal_dossier.typ";
 const DATA_JSON_VPATH: &str = "/dossier_data.json";
+const WORK_ORDER_TYP_VPATH: &str = "/tailor_work_order.typ";
+const WORK_ORDER_JSON_VPATH: &str = "/work_order_data.json";
 
 struct CachedTypstAssets {
     library: LazyHash<Library>,
@@ -43,6 +49,10 @@ struct CachedTypstAssets {
     main_source: Source,
     main_bytes: Bytes,
     data_id: FileId,
+    work_order_id: FileId,
+    work_order_source: Source,
+    work_order_bytes: Bytes,
+    work_order_data_id: FileId,
 }
 
 static TYPST_CACHE: OnceLock<CachedTypstAssets> = OnceLock::new();
@@ -61,6 +71,11 @@ fn cached_typst_assets() -> &'static CachedTypstAssets {
         let main_source = Source::new(main_id, APPRAISAL_DOSSIER_TYP.to_string());
         let main_bytes = Bytes::from_string(APPRAISAL_DOSSIER_TYP);
 
+        let work_order_id = intern_project_vpath(WORK_ORDER_TYP_VPATH);
+        let work_order_data_id = intern_project_vpath(WORK_ORDER_JSON_VPATH);
+        let work_order_source = Source::new(work_order_id, TAILOR_WORK_ORDER_TYP.to_string());
+        let work_order_bytes = Bytes::from_string(TAILOR_WORK_ORDER_TYP);
+
         CachedTypstAssets {
             library,
             book,
@@ -69,6 +84,10 @@ fn cached_typst_assets() -> &'static CachedTypstAssets {
             main_source,
             main_bytes,
             data_id,
+            work_order_id,
+            work_order_source,
+            work_order_bytes,
+            work_order_data_id,
         }
     })
 }
@@ -82,6 +101,7 @@ fn intern_project_vpath(vpath: &str) -> FileId {
 /// SIL-OFL fonts, pre-parsed template AST, and virtual file bindings for JSON data and thumbnails.
 struct AtelierDossierWorld {
     assets: &'static CachedTypstAssets,
+    entry_id: FileId,
     virtual_files: HashMap<FileId, Bytes>,
     utc_today: Datetime,
 }
@@ -96,12 +116,14 @@ impl World for AtelierDossierWorld {
     }
 
     fn main(&self) -> FileId {
-        self.assets.main_id
+        self.entry_id
     }
 
     fn source(&self, id: FileId) -> FileResult<Source> {
         if id == self.assets.main_id {
             Ok(self.assets.main_source.clone())
+        } else if id == self.assets.work_order_id {
+            Ok(self.assets.work_order_source.clone())
         } else {
             Err(FileError::NotFound(PathBuf::from(
                 id.vpath().get_with_slash(),
@@ -112,6 +134,9 @@ impl World for AtelierDossierWorld {
     fn file(&self, id: FileId) -> FileResult<Bytes> {
         if id == self.assets.main_id {
             return Ok(self.assets.main_bytes.clone());
+        }
+        if id == self.assets.work_order_id {
+            return Ok(self.assets.work_order_bytes.clone());
         }
         self.virtual_files.get(&id).cloned().ok_or_else(|| {
             FileError::NotFound(PathBuf::from(id.vpath().get_with_slash()))
@@ -276,7 +301,7 @@ pub fn compile_insurance_dossier(
     for (idx, item) in sorted_items.iter().enumerate() {
         match item.status {
             GarmentStatus::Owned => owned_count += 1,
-            GarmentStatus::InTransit => in_transit_count += 1,
+            GarmentStatus::Commissioned | GarmentStatus::InTransit => in_transit_count += 1,
             GarmentStatus::Watchlist => watchlist_count += 1,
             GarmentStatus::Archived => {}
         }
@@ -487,6 +512,7 @@ pub fn compile_insurance_dossier(
 
     let world = AtelierDossierWorld {
         assets,
+        entry_id: assets.main_id,
         virtual_files,
         utc_today,
     };
@@ -807,6 +833,231 @@ fn non_empty_or(value: &str, fallback: &str) -> String {
     } else {
         t.to_string()
     }
+}
+
+#[derive(Serialize)]
+struct WorkOrderTemplatePayload {
+    owner_name: String,
+    generated_at_utc: String,
+    ticket_serial: String,
+    item_name: String,
+    maker_name: String,
+    category_label: String,
+    size_label: String,
+    color_and_fabric: String,
+    pin_count: usize,
+    estimated_total_formatted: String,
+    measurements: Vec<WorkOrderMeasurementRow>,
+    pins: Vec<WorkOrderPinRow>,
+    general_notes: String,
+}
+
+#[derive(Serialize)]
+struct WorkOrderMeasurementRow {
+    label: String,
+    value: String,
+}
+
+#[derive(Serialize)]
+struct WorkOrderPinRow {
+    index: String,
+    title: String,
+    kind_label: String,
+    coords_label: String,
+    note: String,
+    cost_formatted: String,
+}
+
+/// Compiles a 1-page print-ready Tailor & Cobbler Work-Order Ticket PDF in-process (< 100ms)
+/// from a garment's `ItemSpatialDossier` spatial pins and calibrated measurements.
+pub fn compile_tailor_work_order(
+    item: &ItemRecord,
+    dossier: Option<&ItemSpatialDossier>,
+    output_pdf_path: &Path,
+    owner_display_name: &str,
+) -> Result<WorkOrderExportResult, AtelierError> {
+    let started = Instant::now();
+    let assets = cached_typst_assets();
+
+    let now_utc = Utc::now();
+    let generated_at_utc = now_utc.format("%Y-%m-%d %H:%M UTC").to_string();
+    let short_hash = blake3::hash(item.id.as_bytes()).to_hex();
+    let ticket_serial = format!(
+        "WO-{}-{}",
+        now_utc.format("%Y%m%d"),
+        &short_hash[0..6].to_ascii_uppercase()
+    );
+
+    let clean_owner = non_empty_or(owner_display_name, "Wardrobe Atelier Client");
+    let mut measurement_rows = Vec::new();
+    if let Some(m) = dossier.and_then(|d| d.measurements.as_ref()) {
+        let pairs: &[(&str, Option<f32>)] = &[
+            ("Chest Circumference", m.chest_mm),
+            ("Point-to-Point Shoulder", m.shoulder_mm),
+            ("Sleeve Length", m.sleeve_mm),
+            ("Back Length (BOC)", m.length_mm),
+            ("Waistband", m.waist_mm),
+            ("Front Rise", m.rise_mm),
+            ("Full Thigh", m.thigh_mm),
+            ("Inseam", m.inseam_mm),
+            ("Flat Hem Opening", m.hem_mm),
+            ("Foot / Last Length", m.foot_length_mm),
+            ("Forefoot Ball Girth", m.ball_girth_mm),
+            ("Instep Cone Girth", m.instep_girth_mm),
+            ("Heel Seat Width", m.heel_width_mm),
+        ];
+        for &(label, val_opt) in pairs {
+            if let Some(mm) = val_opt {
+                measurement_rows.push(WorkOrderMeasurementRow {
+                    label: label.to_string(),
+                    value: format!("{mm:.0} mm ({:.2} in)", mm / 25.4),
+                });
+            }
+        }
+    }
+
+    let raw_pins = dossier.map(|d| d.detail_pins.as_slice()).unwrap_or(&[]);
+    let mut total_fee_minor: i64 = 0;
+    let mut pin_rows = Vec::new();
+
+    if raw_pins.is_empty() {
+        pin_rows.push(WorkOrderPinRow {
+            index: "01".to_string(),
+            title: "Bench Inspection & Pressing".to_string(),
+            kind_label: "STANDARD BENCH".to_string(),
+            coords_label: "FULL GARMENT".to_string(),
+            note: non_empty_or(
+                &item.notes,
+                "Inspect seams, buttons, welt/hems, and finish to house standard.",
+            ),
+            cost_formatted: "Quote".to_string(),
+        });
+    } else {
+        for (i, p) in raw_pins.iter().enumerate() {
+            if let Some(c) = p.alteration_cost_minor {
+                if c > 0 {
+                    total_fee_minor += c;
+                }
+            }
+            let kind_label = match p.kind {
+                DetailPinKind::Alteration => "ALTERATION",
+                DetailPinKind::Craft => "BENCH SPEC",
+            };
+            let cost_formatted = match p.alteration_cost_minor {
+                Some(c) if c > 0 => format_currency_minor(item.financials.currency, c),
+                _ => "Included".to_string(),
+            };
+            pin_rows.push(WorkOrderPinRow {
+                index: format!("{:02}", i + 1),
+                title: non_empty_or(&p.title, "Garment Region"),
+                kind_label: kind_label.to_string(),
+                coords_label: format!("X {:.0}% · Y {:.0}%", p.u * 100.0, p.v * 100.0),
+                note: non_empty_or(&p.note, "Verify specification on bench."),
+                cost_formatted,
+            });
+        }
+    }
+
+    let estimated_total_formatted = if total_fee_minor > 0 {
+        format_currency_minor(item.financials.currency, total_fee_minor)
+    } else {
+        "Bench Quote".to_string()
+    };
+
+    let payload = WorkOrderTemplatePayload {
+        owner_name: clean_owner,
+        generated_at_utc,
+        ticket_serial: ticket_serial.clone(),
+        item_name: non_empty_or(&item.name, "Untitled Garment"),
+        maker_name: non_empty_or(&item.brand, "Private Maker"),
+        category_label: item.category.display_label().to_string(),
+        size_label: non_empty_or(&item.size_label, "Bespoke"),
+        color_and_fabric: format!(
+            "{} · {}",
+            non_empty_or(&item.material.color_name, "Archival"),
+            fabric_tag(item.material.fabric_type)
+        ),
+        pin_count: pin_rows.len(),
+        estimated_total_formatted,
+        measurements: measurement_rows,
+        pins: pin_rows,
+        general_notes: item.notes.trim().to_string(),
+    };
+
+    let json_bytes =
+        serde_json::to_vec(&payload).map_err(|e| AtelierError::ProvenanceError {
+            reason: format!("Failed serializing work-order JSON payload: {e}"),
+        })?;
+
+    let mut virtual_files = HashMap::with_capacity(1);
+    virtual_files.insert(assets.work_order_data_id, Bytes::new(json_bytes));
+
+    let typst_datetime = Datetime::from_ymd_hms(
+        now_utc.year(),
+        now_utc.month() as u8,
+        now_utc.day() as u8,
+        now_utc.hour() as u8,
+        now_utc.minute() as u8,
+        0,
+    )
+    .or_else(|| Datetime::from_ymd(2026, 12, 16))
+    .expect("valid fallback date");
+
+    let utc_today = Datetime::from_ymd(
+        now_utc.year(),
+        now_utc.month() as u8,
+        now_utc.day() as u8,
+    )
+    .unwrap_or(typst_datetime);
+
+    let world = AtelierDossierWorld {
+        assets,
+        entry_id: assets.work_order_id,
+        virtual_files,
+        utc_today,
+    };
+
+    let warned = typst::compile(&world);
+    let document = warned.output.map_err(|diags| {
+        let summary = diags
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+        AtelierError::ProvenanceError {
+            reason: format!("Typst work-order compilation failed: {summary}"),
+        }
+    })?;
+
+    let options = PdfOptions {
+        ident: Smart::Custom(format!("wardrobe-atelier-wo:{ticket_serial}")),
+        creator: Smart::Custom(Some("Wardrobe Atelier v3.0 Workbench".to_string())),
+        timestamp: Some(Timestamp::new_utc(typst_datetime)),
+        tagged: false,
+        ..PdfOptions::default()
+    };
+
+    let pdf_bytes = typst_pdf::pdf(&document, &options).map_err(|diags| {
+        let summary = diags
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+        AtelierError::ProvenanceError {
+            reason: format!("Typst work-order PDF serialization failed: {summary}"),
+        }
+    })?;
+
+    write_pdf_atomic(output_pdf_path, &pdf_bytes)?;
+    let pdf_blake3_hash = blake3::hash(&pdf_bytes).to_hex().to_string();
+
+    Ok(WorkOrderExportResult {
+        output_pdf_path: output_pdf_path.to_string_lossy().into_owned(),
+        pdf_blake3_hash,
+        item_id: item.id.clone(),
+        pin_count: payload.pin_count as u32,
+        compile_duration_ms: started.elapsed().as_millis() as u64,
+    })
 }
 
 #[cfg(test)]

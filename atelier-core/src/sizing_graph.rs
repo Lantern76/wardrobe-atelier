@@ -24,188 +24,105 @@ const NEUTRAL_TOE_ALLOWANCE_MM: f32 = 15.2;
 const BARLEYCORN_MM: f32 = 8.4667;
 const WIDTH_STEP_GIRTH_MM: f32 = 6.35;
 
+fn last_entry(
+    last_id: &str,
+    maker: &str,
+    last_name: &str,
+    toe_shape: &str,
+    toe_box_allowance_mm: f32,
+    ball_width_delta_mm: f32,
+    instep_height_delta_mm: f32,
+    heel_cup_delta_mm: f32,
+    uk_to_us_offset: f32,
+    native_scale: SizingScale,
+    brannock_to_stamped_offset: f32,
+) -> LastCatalogEntry {
+    LastCatalogEntry {
+        spec: LastGeometrySpec {
+            last_id: last_id.to_string(),
+            maker: maker.to_string(),
+            last_name: last_name.to_string(),
+            toe_shape: toe_shape.to_string(),
+            toe_box_allowance_mm,
+            ball_width_delta_mm,
+            instep_height_delta_mm,
+            heel_cup_delta_mm,
+            uk_to_us_offset,
+        },
+        native_scale,
+        brannock_to_stamped_offset,
+    }
+}
+
+fn heritage_catalog_with_custom(custom_lasts: &[LastGeometrySpec]) -> Vec<LastCatalogEntry> {
+    let mut entries = heritage_catalog();
+    for spec in custom_lasts {
+        let key = spec.last_id.trim().to_ascii_lowercase();
+        if key.is_empty() || entries.iter().any(|e| e.spec.last_id == key) {
+            continue;
+        }
+        let is_us = spec.uk_to_us_offset <= 0.55
+            && (spec.maker.to_ascii_lowercase().contains("alden")
+                || spec.maker.to_ascii_lowercase().contains("grant stone")
+                || spec.maker.to_ascii_lowercase().contains("allen edmonds"));
+        let scale = if is_us {
+            SizingScale::Us
+        } else {
+            SizingScale::Uk
+        };
+        let offset = if is_us { 0.5 } else { spec.uk_to_us_offset };
+        let mut normalized = spec.clone();
+        normalized.last_id = key;
+        entries.push(LastCatalogEntry {
+            spec: normalized,
+            native_scale: scale,
+            brannock_to_stamped_offset: offset,
+        });
+    }
+    entries
+}
+
 fn heritage_catalog() -> Vec<LastCatalogEntry> {
+    use SizingScale::{Uk, Us};
     vec![
-        LastCatalogEntry {
-            spec: LastGeometrySpec {
-                last_id: "alden-barrie".to_string(),
-                maker: "Alden".to_string(),
-                last_name: "Barrie".to_string(),
-                toe_shape: "Rounded Heritage".to_string(),
-                toe_box_allowance_mm: 19.2,
-                ball_width_delta_mm: 2.4,
-                instep_height_delta_mm: 1.5,
-                heel_cup_delta_mm: 1.2,
-                uk_to_us_offset: 0.5,
-            },
-            native_scale: SizingScale::Us,
-            brannock_to_stamped_offset: 0.5,
-        },
-        LastCatalogEntry {
-            spec: LastGeometrySpec {
-                last_id: "alden-trubalance".to_string(),
-                maker: "Alden".to_string(),
-                last_name: "Trubalance".to_string(),
-                toe_shape: "Generous Moc / Work".to_string(),
-                toe_box_allowance_mm: 19.6,
-                ball_width_delta_mm: 4.2,
-                instep_height_delta_mm: 2.2,
-                heel_cup_delta_mm: 1.5,
-                uk_to_us_offset: 0.5,
-            },
-            native_scale: SizingScale::Us,
-            brannock_to_stamped_offset: 0.5,
-        },
-        LastCatalogEntry {
-            spec: LastGeometrySpec {
-                last_id: "alden-aberdeen".to_string(),
-                maker: "Alden".to_string(),
-                last_name: "Aberdeen".to_string(),
-                toe_shape: "Tapered Dress Almond".to_string(),
-                toe_box_allowance_mm: 13.8,
-                ball_width_delta_mm: -1.4,
-                instep_height_delta_mm: -0.8,
-                heel_cup_delta_mm: -0.4,
-                uk_to_us_offset: 1.0,
-            },
-            native_scale: SizingScale::Us,
-            brannock_to_stamped_offset: 0.0,
-        },
-        LastCatalogEntry {
-            spec: LastGeometrySpec {
-                last_id: "alden-grant".to_string(),
-                maker: "Alden".to_string(),
-                last_name: "Grant".to_string(),
-                toe_shape: "Classic Tailored Almond".to_string(),
-                toe_box_allowance_mm: 15.4,
-                ball_width_delta_mm: 0.4,
-                instep_height_delta_mm: 0.3,
-                heel_cup_delta_mm: 0.0,
-                uk_to_us_offset: 1.0,
-            },
-            native_scale: SizingScale::Us,
-            brannock_to_stamped_offset: 0.0,
-        },
-        LastCatalogEntry {
-            spec: LastGeometrySpec {
-                last_id: "cj-325".to_string(),
-                maker: "Crockett & Jones".to_string(),
-                last_name: "325".to_string(),
-                toe_shape: "Rounded Country".to_string(),
-                toe_box_allowance_mm: 16.2,
-                ball_width_delta_mm: 1.6,
-                instep_height_delta_mm: 1.2,
-                heel_cup_delta_mm: 0.8,
-                uk_to_us_offset: 1.0,
-            },
-            native_scale: SizingScale::Uk,
-            brannock_to_stamped_offset: 1.0,
-        },
-        LastCatalogEntry {
-            spec: LastGeometrySpec {
-                last_id: "cj-348".to_string(),
-                maker: "Crockett & Jones".to_string(),
-                last_name: "348".to_string(),
-                toe_shape: "Elongated Chiselled".to_string(),
-                toe_box_allowance_mm: 18.4,
-                ball_width_delta_mm: -1.2,
-                instep_height_delta_mm: -0.6,
-                heel_cup_delta_mm: -0.3,
-                uk_to_us_offset: 1.0,
-            },
-            native_scale: SizingScale::Uk,
-            brannock_to_stamped_offset: 1.0,
-        },
-        LastCatalogEntry {
-            spec: LastGeometrySpec {
-                last_id: "cj-375".to_string(),
-                maker: "Crockett & Jones".to_string(),
-                last_name: "375".to_string(),
-                toe_shape: "Sculpted Heel Country Round".to_string(),
-                toe_box_allowance_mm: 16.2,
-                ball_width_delta_mm: 1.5,
-                instep_height_delta_mm: 1.0,
-                heel_cup_delta_mm: -0.8,
-                uk_to_us_offset: 1.0,
-            },
-            native_scale: SizingScale::Uk,
-            brannock_to_stamped_offset: 1.0,
-        },
-        LastCatalogEntry {
-            spec: LastGeometrySpec {
-                last_id: "eg-202".to_string(),
-                maker: "Edward Green".to_string(),
-                last_name: "202".to_string(),
-                toe_shape: "Classic Soft English Round".to_string(),
-                toe_box_allowance_mm: 15.2,
-                ball_width_delta_mm: 0.6,
-                instep_height_delta_mm: 0.5,
-                heel_cup_delta_mm: -0.4,
-                uk_to_us_offset: 0.5,
-            },
-            native_scale: SizingScale::Uk,
-            brannock_to_stamped_offset: 0.5,
-        },
-        LastCatalogEntry {
-            spec: LastGeometrySpec {
-                last_id: "eg-82".to_string(),
-                maker: "Edward Green".to_string(),
-                last_name: "82".to_string(),
-                toe_shape: "Refined Jermyn Almond".to_string(),
-                toe_box_allowance_mm: 15.8,
-                ball_width_delta_mm: -0.8,
-                instep_height_delta_mm: -0.6,
-                heel_cup_delta_mm: -0.6,
-                uk_to_us_offset: 0.5,
-            },
-            native_scale: SizingScale::Uk,
-            brannock_to_stamped_offset: 0.5,
-        },
-        LastCatalogEntry {
-            spec: LastGeometrySpec {
-                last_id: "jl-7000".to_string(),
-                maker: "John Lobb".to_string(),
-                last_name: "7000".to_string(),
-                toe_shape: "Parisian Sleek Almond".to_string(),
-                toe_box_allowance_mm: 15.6,
-                ball_width_delta_mm: -0.4,
-                instep_height_delta_mm: -0.3,
-                heel_cup_delta_mm: -0.5,
-                uk_to_us_offset: 1.0,
-            },
-            native_scale: SizingScale::Uk,
-            brannock_to_stamped_offset: 1.0,
-        },
-        LastCatalogEntry {
-            spec: LastGeometrySpec {
-                last_id: "paraboot-marche".to_string(),
-                maker: "Paraboot".to_string(),
-                last_name: "Marche".to_string(),
-                toe_shape: "Generous Norwegian Apron".to_string(),
-                toe_box_allowance_mm: 17.0,
-                ball_width_delta_mm: 3.0,
-                instep_height_delta_mm: 2.6,
-                heel_cup_delta_mm: 1.4,
-                uk_to_us_offset: 1.0,
-            },
-            native_scale: SizingScale::Uk,
-            brannock_to_stamped_offset: 1.0,
-        },
-        LastCatalogEntry {
-            spec: LastGeometrySpec {
-                last_id: "viberg-2030".to_string(),
-                maker: "Viberg".to_string(),
-                last_name: "2030".to_string(),
-                toe_shape: "Almond Stitchdown Service".to_string(),
-                toe_box_allowance_mm: 18.8,
-                ball_width_delta_mm: 2.2,
-                instep_height_delta_mm: 0.8,
-                heel_cup_delta_mm: -0.2,
-                uk_to_us_offset: 1.0,
-            },
-            native_scale: SizingScale::Uk,
-            brannock_to_stamped_offset: 1.0,
-        },
+        // Original 12 canonical lasts (preserved with identical parameters)
+        last_entry("alden-barrie", "Alden", "Barrie", "Rounded Heritage", 19.2, 2.4, 1.5, 1.2, 0.5, Us, 0.5),
+        last_entry("alden-trubalance", "Alden", "Trubalance", "Generous Moc / Work", 19.6, 4.2, 2.2, 1.5, 0.5, Us, 0.5),
+        last_entry("alden-aberdeen", "Alden", "Aberdeen", "Tapered Dress Almond", 13.8, -1.4, -0.8, -0.4, 1.0, Us, 0.0),
+        last_entry("alden-grant", "Alden", "Grant", "Classic Tailored Almond", 15.4, 0.4, 0.3, 0.0, 1.0, Us, 0.0),
+        last_entry("cj-325", "Crockett & Jones", "325", "Rounded Country", 16.2, 1.6, 1.2, 0.8, 1.0, Uk, 1.0),
+        last_entry("cj-348", "Crockett & Jones", "348", "Elongated Chiselled", 18.4, -1.2, -0.6, -0.3, 1.0, Uk, 1.0),
+        last_entry("cj-375", "Crockett & Jones", "375", "Sculpted Heel Country Round", 16.2, 1.5, 1.0, -0.8, 1.0, Uk, 1.0),
+        last_entry("eg-202", "Edward Green", "202", "Classic Soft English Round", 15.2, 0.6, 0.5, -0.4, 0.5, Uk, 0.5),
+        last_entry("eg-82", "Edward Green", "82", "Refined Jermyn Almond", 15.8, -0.8, -0.6, -0.6, 0.5, Uk, 0.5),
+        last_entry("jl-7000", "John Lobb", "7000", "Parisian Sleek Almond", 15.6, -0.4, -0.3, -0.5, 1.0, Uk, 1.0),
+        last_entry("paraboot-marche", "Paraboot", "Marche", "Generous Norwegian Apron", 17.0, 3.0, 2.6, 1.4, 1.0, Uk, 1.0),
+        last_entry("viberg-2030", "Viberg", "2030", "Almond Stitchdown Service", 18.8, 2.2, 0.8, -0.2, 1.0, Uk, 1.0),
+        // Expanded v3.0 24 additional heritage cordwainer lasts (36 total)
+        last_entry("cj-365", "Crockett & Jones", "365", "High-Walled Country Boot", 17.4, 2.8, 1.8, 0.6, 1.0, Uk, 1.0),
+        last_entry("cj-341", "Crockett & Jones", "341", "Balanced English Almond", 15.8, 0.5, 0.4, 0.0, 1.0, Uk, 1.0),
+        last_entry("cj-337", "Crockett & Jones", "337", "Handgrade Soft Square", 16.8, -0.3, -0.2, -0.4, 1.0, Uk, 1.0),
+        last_entry("cj-379", "Crockett & Jones", "379", "Unlined Harvard Loafer", 15.0, 0.8, 0.2, -0.7, 1.0, Uk, 1.0),
+        last_entry("alden-van", "Alden", "Van", "Full-Strap LHS Moc Loafer", 18.4, 2.0, 1.4, 0.8, 0.5, Us, 0.5),
+        last_entry("alden-plaza", "Alden", "Plaza", "Soft Square Dress", 15.8, 0.0, 0.1, -0.2, 1.0, Us, 0.0),
+        last_entry("alden-modified", "Alden", "Modified", "Anatomical Arch-Lock", 19.0, 2.8, 0.6, -0.9, 0.5, Us, 0.5),
+        last_entry("alden-379x", "Alden", "379X", "Military Officer Service", 18.6, 1.8, 0.9, -0.3, 0.5, Us, 0.5),
+        last_entry("eg-606", "Edward Green", "606", "Soft Square Dover Apron", 15.6, 0.8, 0.5, -0.4, 0.5, Uk, 0.5),
+        last_entry("eg-184", "Edward Green", "184", "Piccadilly Penny Loafer", 14.8, -0.4, -0.7, -0.5, 0.5, Uk, 0.5),
+        last_entry("eg-72", "Edward Green", "72", "Heavy Country Ridgeway", 16.8, 2.2, 1.6, 0.2, 0.5, Uk, 0.5),
+        last_entry("carmina-rain", "Carmina", "Rain", "Mediterranean Soft Chisel", 16.6, 0.9, 1.4, -0.3, 1.0, Uk, 1.0),
+        last_entry("carmina-simpson", "Carmina", "Simpson", "Narrow Sleek Chisel", 16.2, -1.8, -1.2, -0.8, 1.0, Uk, 0.5),
+        last_entry("carmina-forest", "Carmina", "Forest", "Classic Rounded Dress", 15.4, 0.3, 0.4, 0.0, 1.0, Uk, 1.0),
+        last_entry("carmina-oscar", "Carmina", "Oscar", "Country Jumper Boot", 16.4, 1.4, 1.1, 0.3, 1.0, Uk, 1.0),
+        last_entry("trickers-4497s", "Tricker's", "4497s", "Stow Country Brogue Boot", 16.8, 2.2, 1.8, 0.8, 1.0, Uk, 1.0),
+        last_entry("trickers-4444", "Tricker's", "4444", "Bourton Heavy Country Shoe", 19.0, 3.6, 2.4, 1.4, 0.5, Uk, 1.5),
+        last_entry("jl-8695", "John Lobb", "8695", "Classic Northampton Round", 15.4, 0.4, 0.3, -0.3, 1.0, Uk, 1.0),
+        last_entry("gg-tg73", "Gaziano & Girling", "TG73", "Sharp Savile Square", 16.9, -1.1, -0.7, -0.8, 0.5, Uk, 0.5),
+        last_entry("gg-mh71", "Gaziano & Girling", "MH71", "Soft Classic Square", 16.0, -0.5, -0.3, -0.6, 0.5, Uk, 0.5),
+        last_entry("gs-leo", "Grant Stone", "Leo", "Heritage Blucher & Diesel Boot", 19.0, 2.3, 1.3, 0.7, 0.5, Us, 0.5),
+        last_entry("gs-floyd", "Grant Stone", "Floyd", "High-Toe Moc Brass Boot", 19.6, 3.4, 2.4, 1.0, 0.5, Us, 0.5),
+        last_entry("viberg-1035", "Viberg", "1035", "Rounded Unstructured Service", 18.4, 2.8, 1.2, 0.1, 1.0, Uk, 1.0),
+        last_entry("cheaney-12508", "Joseph Cheaney", "12508", "Pennine Country Boot", 16.4, 1.7, 1.3, 0.5, 1.0, Uk, 1.0),
     ]
 }
 
@@ -361,6 +278,13 @@ fn round_mm(v: f32) -> f32 {
     (v * 10.0).round() / 10.0
 }
 
+pub fn merge_heritage_lasts(custom_lasts: &[LastGeometrySpec]) -> Vec<LastGeometrySpec> {
+    heritage_catalog_with_custom(custom_lasts)
+        .into_iter()
+        .map(|e| e.spec)
+        .collect()
+}
+
 pub fn predict_cross_brand_last_fit(
     benchmark_last_id: &str,
     benchmark_size_label: &str,
@@ -368,7 +292,25 @@ pub fn predict_cross_brand_last_fit(
     foot_length_mm: Option<f32>,
     ball_girth_mm: Option<f32>,
 ) -> Result<LastFitPrediction, AtelierError> {
-    let catalog = heritage_catalog();
+    predict_cross_brand_last_fit_with_custom(
+        &[],
+        benchmark_last_id,
+        benchmark_size_label,
+        target_last_id,
+        foot_length_mm,
+        ball_girth_mm,
+    )
+}
+
+pub fn predict_cross_brand_last_fit_with_custom(
+    custom_lasts: &[LastGeometrySpec],
+    benchmark_last_id: &str,
+    benchmark_size_label: &str,
+    target_last_id: &str,
+    foot_length_mm: Option<f32>,
+    ball_girth_mm: Option<f32>,
+) -> Result<LastFitPrediction, AtelierError> {
+    let catalog = heritage_catalog_with_custom(custom_lasts);
     let bench_key = benchmark_last_id.trim().to_ascii_lowercase();
     let target_key = target_last_id.trim().to_ascii_lowercase();
 

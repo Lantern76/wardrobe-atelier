@@ -2,33 +2,38 @@
   <img src="./app-icon.png" alt="Wardrobe Atelier App Icon" width="128" height="128" />
 </p>
 
-<h1 align="center">Wardrobe Atelier v2.0</h1>
+<h1 align="center">Wardrobe Atelier v3.0</h1>
 
 <p align="center">
-  <strong>Native macOS SwiftUI + Metal 3 + Rust LanceDB/BLAKE3 wardrobe, heritage footwear, patina, spatial lookbook &amp; cryptographic provenance vault.</strong>
+  <strong>Honed Marble &amp; Champagne Gold spatial wardrobe archive, heritage footwear last matrix, offline 3D geodesic journeys globe, blueprint margin dossiers &amp; cryptographic provenance vault for macOS.</strong>
 </p>
 
 ---
 
-## Highlights in v2.0
+## Highlights in v3.0
 
-- **100% Offline & Private by Default:** Zero telemetry, zero cloud accounts, and zero unprompted network calls.
-- **Native macOS 14+ Craftsmanship (`AtelierApp`):** 120Hz ProMotion virtualized **Editorial Masonry**, **Gallery Grid**, and **Compact Ledger** views; `NSVisualEffectView` vibrancy sidebar; bundled offline variable editorial fonts (`Newsreader`, `Plus Jakarta Sans`, `JetBrains Mono`); and wide-gamut **OKLCH → Display-P3** themes (**Archival Linen** & **Candlelit Atelier / Dark Walnut**).
-- **Embedded Rust Multimodal Core (`atelier-core` + Mozilla `UniFFI`):** Embedded **LanceDB** tables, content-addressed **BLAKE3** media vault with parallel **AVIF** mipmaps (256px / 800px / lossless), instantaneous **APFS `clonefile(2)`** copy-on-write snapshots, automatic lossless migration from v1.0 `wardrobe.json`, and direct 1-click import of standalone Wardrobe Atelier `.html` dashboards (preserving embedded high-resolution garment photography), `.atelier` backups, `.json`, and `.csv`.
-- **Zero-Touch Ingestion & Metal Material Shaders:** Continuity Camera (`⌘⇧C`) + Tier-0 Apple Vision foreground alpha cutouts, masked OKLCH color palettes, PDF/receipt/care-tag OCR auto-fill, and physically-based `.metal` shaders for pebble-grain calfskin, suede/flannel nap, and worsted-wool twill sheen.
-- **Chrono-Patina & Tactile Care Rituals:** Sub-2px homography photo alignment, draggable **Brass-Divider Patina Curtain**, pixel-pair **CIELAB $\Delta E_{2000}$** burnish/fade heatmaps, 36h **Cedar-Rest Halos**, and fountain-pen + brass wax-seal care rituals with trackpad haptics.
-- **Infinite 2.5D Spatial Lookbook, Fit Blueprints & 3D Turntables:** 120fps Savile Row cutting-table outfit canvas (`⌘4`) with studio light harmonization, interactive chalk-on-linen anatomical jacket/shirt/trouser/shoe-last blueprints (`⌘5`) with fiducial camera calibration (±2mm) and a **12-Last Cross-Brand Heritage Translation Graph** (Alden Barrie, C&J 325, EG 202, etc.), plus RealityKit/SceneKit **3D Heritage Turntables**.
-- **Modular On-Device Intelligence, P2P Sync & Signed PDF/A Dossiers:**
-  - **3-Tier Modular AI:** Tier 0 built into macOS (0 MB overhead); opt-in checksum-verified Tier 1 (SigLIP-2 `< 20ms` Vibe & Reverse Editorial Look Search + 2D UMAP Style Constellation) and Tier 2 (Watchlist 24-Month CPW + VLM Simulator & Studio Relighting).
-  - **Serverless P2P Sync:** Conflict-free **Loro CRDT** delta merge over **Iroh QUIC P2P** + mDNS LAN discovery encrypted end-to-end with **XChaCha20-Poly1305** and paired via ephemeral QR code.
-  - **Touch ID Cryptographic Provenance & Embedded Typst PDF/A:** Per-garment BLAKE3 Merkle chains signed via **Touch ID (Ed25519)** and compiled offline in `< 100ms` into print-ready **PDF/A-2b Insurance & Appraisal Dossiers**.
-  - **Deep macOS System Fabric:** CoreSpotlight (`⌘Space` → `wardrobe://item/<id>`), `MenuBarExtra` quick outfit logger, Tear-Off always-on-top **Sizing Quick-Card** (`⌘⇧S`) & **Optical Weave Loupe** (`Space`), and `.atelier` **QuickLook Extension**.
+- **100% Offline & Private by Default:** Zero telemetry, zero cloud accounts, zero bundled AI model bloat (`<= 45 MB` Universal2 `.dmg`), and zero outbound network tile requests.
+- **Honed Marble & Champagne Gold Editorial Design (`macOS 15+` & `macOS 26` Liquid Glass):**
+  - Wide-gamut **OKLCH → Display-P3** architectural palettes defaulting to macOS System Appearance: **Honed Carrara & Brushed Dore** (Light) and **Pietra Grey & 24k Champagne Gold** (Dark).
+  - Stitchable `.metal` shaders for honed Carrara/Pietra mineral veining, anisotropic brushed champagne-gold seals, pebble-grain calfskin, suede/flannel nap, and worsted-wool twill sheen.
+  - Top-center floating **Liquid Glass Command Chrome** (`Wardrobe · Journeys · Fit & Tailor · Archive`) with event-driven champagne-gold transit cues, **Discreet Mode** (`⌘⇧D` valuation masking), and crisp `4pt` gallery plinths with `1pt` gold registration marks.
+- **Offline 3D Geodesic Journeys & Supply-Chain Globe (`Journeys`):**
+  - Interactive 3D Honed Stone & Champagne Gold globe rendering elevated glowing gold great-circle arcs across a 57-hub offline workshop, tannery, cloth-mill, and customs gazetteer.
+  - Tracks both **Active Dispatches & MTO Commissions** (`.commissioned` + `.inTransit`) and **Mill → Maker → Wardrobe Provenance** (e.g., *Tanneries d'Annonay → Crockett & Jones Northampton → Home Vault*).
+- **3-Chapter Z-Axis Spatial Garment Dossier (`I · Folio` · `II · Craft & Fit` · `III · House & Cloth`):**
+  - **Chapter I (`Folio`):** Uncropped studio hero cutouts, tactile care rituals, 36h **Cedar-Rest Halos**, and embedded Watchlist 24-month cost-per-wear amortization forecasts.
+  - **Chapter II (`Craft & Fit`):** Architectural blueprint leader lines projecting construction & alteration pins out to **Left & Right Margin Callouts** (never occluding the garment), paired with an inline **4× Optical Weave Loupe**, **Vernier Caliper Fit Tolerance Scales** against your anatomical profile, and 1-click **Typst Tailor & Cobbler Work-Order Ticket PDFs**.
+  - **Chapter III (`House & Cloth`):** Z-axis depth-of-field monograph for normalized **Heritage Houses (`MakerRecord`)** & **Material Mills (`MaterialMillRecord`)**, **Chrono-Patina** $\Delta E_{2000}$ comparison curtain, and Touch ID **Ed25519 Provenance Seals**.
+- **36+ Heritage Footwear Last Matrix & Custom Lasts (`Fit & Tailor`):**
+  - Cross-brand anatomical toe-box, ball-girth, instep, and heel-cup comparisons across **36 built-in lasts** (Alden, Crockett & Jones, Edward Green, Carmina, Tricker's, John Lobb, Gaziano & Girling, Grant Stone, Viberg, Cheaney, Paraboot) plus user-defined custom lasts.
+- **Embedded Rust Multimodal Core (`atelier-core` + Mozilla `UniFFI`):**
+  - Embedded columnar Arrow/LanceDB tables (`items`, `events`, `sizes`, `outfits`, `makers`, `mills`, `dossiers`, `custom_lasts`), content-addressed **BLAKE3** media vault, automatic **APFS `clonefile(2)`** copy-on-write upgrade snapshots (`v1 → v2 → v3`), E2EE **Iroh QUIC + Loro CRDT** P2P sync, **PDF/A-2b Insurance Dossiers**, and `.atelier` **QuickLook Extension**.
 
 ---
 
 ## Download & Install on macOS
 
-1. Open the [**Releases**](../../releases) tab and download **`Wardrobe-Atelier-v2-macOS.dmg`** (Universal2 binary for Apple Silicon M1–M4 and Intel Macs running macOS 14 Sonoma or newer; ≤ 45 MB installer).
+1. Open the [**Releases**](../../releases) tab and download **`Wardrobe-Atelier-v3-macOS.dmg`** (Universal2 binary for Apple Silicon M1–M4 and Intel Macs running macOS 15 Sequoia or newer, with native Liquid Glass on macOS 26 Tahoe; ≤ 45 MB installer).
 2. Double-click the `.dmg` and drag **Wardrobe Atelier** into **Applications**.
 3. **First-Launch Gatekeeper Step (Free Ad-Hoc Signed Distribution):**
    ```bash
@@ -37,7 +42,7 @@
    ```
    *(Or attempt to open **Wardrobe Atelier** from `/Applications`, then open **System Settings → Privacy & Security** and click **Open Anyway**.)*
 
-Existing v1.0 data in `~/Library/Application Support/com.wardrobeatelier.app/wardrobe.json` is automatically backed up via APFS `clonefile` (`wardrobe.v1.backup.<timestamp>.json`) and migrated losslessly on first launch. You can also import standalone Wardrobe Atelier `.html` dashboards (preserving embedded high-resolution garment photography), `.atelier` backups, `.json`, and `.csv` directly in 1 click.
+Existing v1.0 and v2.0 vaults in `~/Library/Application Support/com.wardrobeatelier.app/` are automatically snapshotted via APFS CoW and upgraded losslessly on first launch.
 
 ---
 
@@ -45,13 +50,15 @@ Existing v1.0 data in `~/Library/Application Support/com.wardrobeatelier.app/war
 
 | Shortcut | Action |
 | :--- | :--- |
-| `⌘N` / `⌘⇧N` | New Garment or Footwear / New Incoming Shipment |
-| `⌘⇧C` | Continuity Camera — Take Photo or Scan Receipt from iPhone |
-| `⌘F` | Search Closet & Semantic Vibe Search |
-| `⌘1` – `⌘5` | Closet · Shipments · Analytics & Constellation · Spatial Lookbook · Fit Blueprints |
-| `⌘⇧T` | Toggle Closet Time Scrubber |
-| `⌘⇧S` / `Space` | Pop Out Floating Sizing Quick-Card / Optical Weave Loupe |
-| `⌘I` / `⌘,` | Vault, P2P Sync, Signed PDF/A Dossier & On-Device Intelligence Settings |
+| `⌘N` / `⌘⇧N` | Catalogue New Garment or Footwear / Log Dispatch or Commission |
+| `⌘K` / `⌘F` | Unified Search — Pieces, Houses, Material Mills & Editorial Look Photo Match |
+| `⌘⇧D` | Toggle Discreet Mode (Mask Prices & Archive Valuations) |
+| `⌘1` – `⌘4` | Wardrobe · Journeys (3D Globe) · Fit & Tailor · Archive (Houses, Mills & Ledger) |
+| `←` / `→` | Step Across Spatial Dossier Chapters (`I · Folio` ↔ `II · Craft & Fit` ↔ `III · House & Cloth`) |
+| `⌘⇧C` | Continuity Camera — Capture Photo or Scan Receipt from iPhone |
+| `⌘⇧T` | Toggle Archive Time Scrubber |
+| `⌘⇧S` / `Space` | Pop Out Floating Tailor Sizing Card / Optical Weave Loupe |
+| `⌘I` / `⌘,` | Archive Settings, Portable `.atelier` Backups, Paired Sync & Insurance Dossier |
 
 ---
 
@@ -59,8 +66,8 @@ Existing v1.0 data in `~/Library/Application Support/com.wardrobeatelier.app/war
 
 ```text
 wardrobe-atelier/
-├── atelier-core/          # Rust workspace (LanceDB, BLAKE3/AVIF, APFS clonefile, Loro/Iroh E2EE, Merkle/Typst, UniFFI)
-├── AtelierApp/            # Native macOS 14+ SwiftUI + Metal ShaderLibrary + Vision/RealityKit/MLX application
+├── atelier-core/          # Rust workspace (Arrow/LanceDB, Gazetteer, 36+ Lasts, BLAKE3/AVIF, APFS CoW, Loro/Iroh E2EE, Typst PDFs, UniFFI)
+├── AtelierApp/            # Native macOS 15+ SwiftUI + Metal ShaderLibrary + SceneKit/RealityKit 3D Globe & Spatial Dossier app
 ├── AtelierQuickLook/      # Native macOS QuickLook preview extension (.atelier backups)
 ├── scripts/               # XCFramework builder, ULMO (LZMA) .dmg packager & <=50 MB / zero-weights guardrail verifier
 ├── legacy-v1/             # Archived v1.0 Tauri/web source preserved cleanly
@@ -71,14 +78,14 @@ wardrobe-atelier/
 
 ## Building Locally on macOS
 
-Prerequisites: **Xcode 15.4 / 16+**, **Rust (`rustup`)**, and `brew install xcodegen protobuf`.
+Prerequisites: **Xcode 16+**, **Rust (`rustup`)**, and `brew install xcodegen protobuf`.
 
 ```bash
-# 1. Run all 30 Rust unit, 1,000-item stress, P2P QUIC E2EE & Typst PDF/A tests
+# 1. Run Rust unit, 1,000-item stress, Gazetteer, P2P QUIC E2EE & Typst PDF tests
 cargo test --manifest-path atelier-core/Cargo.toml --release
 
 # 2. Build AtelierCore.xcframework + UniFFI Swift bindings (add --universal for arm64 + x86_64)
-./scripts/build-xcframework.sh
+./scripts/build-xcframework.sh --universal
 
 # 3. Generate AtelierApp.xcodeproj & build Release .app + .dmg
 (cd AtelierApp && xcodegen generate)

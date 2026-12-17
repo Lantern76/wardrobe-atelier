@@ -87,12 +87,16 @@ private struct QuickLookVaultSnapshot {
     let totalPieces: Int
     let ownedCount: Int
     let inTransitCount: Int
+    let commissionedCount: Int
     let watchlistCount: Int
     let archivedCount: Int
     let totalWears: Int
     let sizesCount: Int
     let outfitsCount: Int
     let eventsCount: Int
+    let housesCount: Int
+    let millsCount: Int
+    let dossiersCount: Int
     let formattedValuation: String
     let categoryBreakdown: [(String, Int)]
     let topPieces: [QuickLookGarmentSummary]
@@ -113,11 +117,14 @@ private enum QuickLookVaultParser {
         let jsonObject = try JSONSerialization.jsonObject(with: data, options: [])
 
         let itemDicts: [[String: Any]]
-        var schemaVersion = "2.0.0"
+        var schemaVersion = "3.0.0"
         var exportedAtMs: Int64? = nil
         var sizesCount = 0
         var outfitsCount = 0
         var eventsCount = 0
+        var housesCount = 0
+        var millsCount = 0
+        var dossiersCount = 0
 
         if let root = jsonObject as? [String: Any] {
             if let arr = root["items"] as? [[String: Any]] {
@@ -129,12 +136,17 @@ private enum QuickLookVaultParser {
             }
             if let sv = (root["schema_version"] as? String) ?? (root["version"] as? String) {
                 schemaVersion = sv
+            } else if let verNum = root["version"] as? NSNumber {
+                schemaVersion = "\(verNum.intValue).0"
             }
             exportedAtMs = (root["exported_at_ms"] as? NSNumber)?.int64Value
                 ?? (root["exportedAtMs"] as? NSNumber)?.int64Value
             sizesCount = (root["sizes"] as? [Any])?.count ?? 0
             outfitsCount = (root["outfits"] as? [Any])?.count ?? 0
             eventsCount = (root["events"] as? [Any])?.count ?? 0
+            housesCount = (root["makers"] as? [Any])?.count ?? 0
+            millsCount = (root["mills"] as? [Any])?.count ?? 0
+            dossiersCount = (root["dossiers"] as? [Any])?.count ?? 0
         } else if let rootArray = jsonObject as? [[String: Any]] {
             itemDicts = rootArray
             schemaVersion = "1.0"
@@ -144,6 +156,7 @@ private enum QuickLookVaultParser {
 
         var ownedCount = 0
         var inTransitCount = 0
+        var commissionedCount = 0
         var watchlistCount = 0
         var archivedCount = 0
         var totalWears = 0
@@ -172,6 +185,7 @@ private enum QuickLookVaultParser {
             let rawStatus = (dict["status"] as? String) ?? "Owned"
             let status = normalizeStatus(rawStatus)
             switch status {
+            case "Commissioned": commissionedCount += 1
             case "In Transit": inTransitCount += 1
             case "Watchlist": watchlistCount += 1
             case "Archived": archivedCount += 1
@@ -209,7 +223,7 @@ private enum QuickLookVaultParser {
                 }
             }
 
-            // Multi-Currency Financials Extraction (v2 nested minor units + v1 major floats)
+            // Multi-Currency Financials Extraction (v2/v3 nested minor units + v1 major floats)
             let finDict = dict["financials"] as? [String: Any]
             let isoCurrency = normalizeCurrencyIso(
                 (finDict?["currency"] as? String) ?? (dict["currency"] as? String) ?? "USD"
@@ -317,6 +331,10 @@ private enum QuickLookVaultParser {
             return formatter.string(from: date)
         }
 
+        if housesCount == 0 {
+            housesCount = Set(parsedPieces.map { $0.brand.lowercased() }).count
+        }
+
         return QuickLookVaultSnapshot(
             fileName: fileName,
             schemaVersion: schemaVersion,
@@ -324,12 +342,16 @@ private enum QuickLookVaultParser {
             totalPieces: parsedPieces.count,
             ownedCount: ownedCount,
             inTransitCount: inTransitCount,
+            commissionedCount: commissionedCount,
             watchlistCount: watchlistCount,
             archivedCount: archivedCount,
             totalWears: totalWears,
             sizesCount: sizesCount,
             outfitsCount: outfitsCount,
             eventsCount: eventsCount,
+            housesCount: housesCount,
+            millsCount: millsCount,
+            dossiersCount: dossiersCount,
             formattedValuation: formattedValuation,
             categoryBreakdown: sortedCategories,
             topPieces: Array(topPieces)
@@ -338,7 +360,9 @@ private enum QuickLookVaultParser {
 
     private static func normalizeStatus(_ raw: String) -> String {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if lower == "intransit" || lower == "in transit" || lower == "shipping" {
+        if lower == "commissioned" || lower == "mto" || lower == "bespoke" {
+            return "Commissioned"
+        } else if lower == "intransit" || lower == "in transit" || lower == "shipping" {
             return "In Transit"
         } else if lower == "watchlist" || lower == "wishlist" {
             return "Watchlist"
@@ -437,7 +461,7 @@ private enum QuickLookVaultParser {
     }
 }
 
-// MARK: - Editorial SwiftUI QuickLook Cover-Grid View (Archival Linen & Candlelit Walnut)
+// MARK: - Editorial SwiftUI QuickLook Cover-Grid View (Honed Carrara / Pietra Grey Marble & Champagne Gold)
 
 private struct AtelierQuickLookCoverView: View {
     let snapshot: QuickLookVaultSnapshot
@@ -447,86 +471,66 @@ private struct AtelierQuickLookCoverView: View {
 
     private var canvasBg: Color {
         isDark
-            ? Color(.displayP3, red: 0.105, green: 0.095, blue: 0.088)
-            : Color(.displayP3, red: 0.968, green: 0.960, blue: 0.945)
+            ? Color(.displayP3, red: 0.086, green: 0.090, blue: 0.098)
+            : Color(.displayP3, red: 0.961, green: 0.957, blue: 0.949)
     }
 
     private var cardBg: Color {
         isDark
-            ? Color(.displayP3, red: 0.155, green: 0.140, blue: 0.130)
-            : Color(.displayP3, red: 0.996, green: 0.994, blue: 0.988)
-    }
-
-    private var insetBg: Color {
-        isDark
-            ? Color(.displayP3, red: 0.125, green: 0.112, blue: 0.104)
-            : Color(.displayP3, red: 0.942, green: 0.932, blue: 0.914)
+            ? Color(.displayP3, red: 0.125, green: 0.130, blue: 0.141)
+            : Color(.displayP3, red: 0.988, green: 0.986, blue: 0.980)
     }
 
     private var borderHairline: Color {
-        isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.09)
+        isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.09)
+    }
+
+    private var goldHairline: Color {
+        accentGold.opacity(isDark ? 0.36 : 0.32)
     }
 
     private var inkPrimary: Color {
         isDark
-            ? Color(.displayP3, red: 0.95, green: 0.93, blue: 0.90)
-            : Color(.displayP3, red: 0.15, green: 0.13, blue: 0.11)
+            ? Color(.displayP3, red: 0.933, green: 0.925, blue: 0.910)
+            : Color(.displayP3, red: 0.102, green: 0.106, blue: 0.118)
     }
 
     private var inkSecondary: Color {
         isDark
-            ? Color(.displayP3, red: 0.70, green: 0.67, blue: 0.63)
-            : Color(.displayP3, red: 0.43, green: 0.40, blue: 0.37)
+            ? Color(.displayP3, red: 0.635, green: 0.639, blue: 0.659)
+            : Color(.displayP3, red: 0.373, green: 0.380, blue: 0.404)
     }
 
-    private var accentLeather: Color {
+    private var accentGold: Color {
         isDark
-            ? Color(.displayP3, red: 0.78, green: 0.54, blue: 0.35)
-            : Color(.displayP3, red: 0.56, green: 0.34, blue: 0.18)
+            ? Color(.displayP3, red: 0.831, green: 0.686, blue: 0.416)
+            : Color(.displayP3, red: 0.604, green: 0.482, blue: 0.243)
     }
 
-    private var accentNavy: Color {
+    private var statusVerdigris: Color {
         isDark
-            ? Color(.displayP3, red: 0.48, green: 0.62, blue: 0.82)
-            : Color(.displayP3, red: 0.16, green: 0.27, blue: 0.44)
-    }
-
-    private var statusEmerald: Color {
-        isDark
-            ? Color(.displayP3, red: 0.40, green: 0.76, blue: 0.56)
-            : Color(.displayP3, red: 0.16, green: 0.50, blue: 0.34)
+            ? Color(.displayP3, red: 0.420, green: 0.659, blue: 0.561)
+            : Color(.displayP3, red: 0.192, green: 0.424, blue: 0.345)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // Editorial Archive Masthead
-            HStack(alignment: .center, spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(inkPrimary)
-                        .frame(width: 40, height: 40)
-                    Image(systemName: "tshirt.fill")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(canvasBg)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
+            // Architectural Archive Masthead
+            HStack(alignment: .bottom, spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
-                        Text("WARDROBE ATELIER ARCHIVE")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .tracking(0.8)
-                            .foregroundStyle(accentLeather)
+                        Text("WARDROBE ATELIER · ARCHIVE FOLIO")
+                            .font(.system(size: 10, weight: .semibold))
+                            .tracking(1.4)
+                            .foregroundStyle(accentGold)
 
-                        Text("Schema v\(snapshot.schemaVersion)")
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(accentNavy)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(accentNavy.opacity(0.13)))
+                        Text("v\(snapshot.schemaVersion)")
+                            .font(.system(size: 10, weight: .regular, design: .monospaced))
+                            .foregroundStyle(inkSecondary)
                     }
 
                     Text(snapshot.fileName)
-                        .font(.system(size: 20, weight: .semibold, design: .serif))
+                        .font(.system(size: 21, weight: .regular, design: .serif))
                         .foregroundStyle(inkPrimary)
                         .lineLimit(1)
                 }
@@ -535,67 +539,70 @@ private struct AtelierQuickLookCoverView: View {
 
                 VStack(alignment: .trailing, spacing: 3) {
                     if let exported = snapshot.exportedDateLabel {
-                        Text("Exported \(exported)")
-                            .font(.system(size: 11, weight: .medium))
+                        Text(exported)
+                            .font(.system(size: 10.5, weight: .regular, design: .monospaced))
                             .foregroundStyle(inkSecondary)
                     }
-                    Text("\(snapshot.sizesCount) sizes · \(snapshot.outfitsCount) outfits · \(snapshot.eventsCount) events")
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                    Text("\(snapshot.housesCount) houses · \(snapshot.outfitsCount) ensembles · \(snapshot.eventsCount) ledger entries")
+                        .font(.system(size: 10.5, weight: .regular, design: .monospaced))
                         .foregroundStyle(inkSecondary)
                 }
             }
-
-            // 4-Column KPI Summary Strip
-            HStack(spacing: 10) {
-                kpiTile(
-                    eyebrow: "TOTAL PIECES",
-                    metric: "\(snapshot.totalPieces)",
-                    subtitle: "\(snapshot.watchlistCount) watchlist · \(snapshot.archivedCount) archived",
-                    metricColor: inkPrimary
-                )
-                kpiTile(
-                    eyebrow: "OWNED IN CLOSET",
-                    metric: "\(snapshot.ownedCount)",
-                    subtitle: "\(snapshot.totalWears) total wears logged",
-                    metricColor: statusEmerald
-                )
-                kpiTile(
-                    eyebrow: "IN TRANSIT",
-                    metric: "\(snapshot.inTransitCount)",
-                    subtitle: snapshot.inTransitCount == 0 ? "All parcels delivered" : "Incoming shipments",
-                    metricColor: accentLeather
-                )
-                kpiTile(
-                    eyebrow: "VERIFIED VALUATION",
-                    metric: snapshot.formattedValuation,
-                    subtitle: "Landed multi-currency total",
-                    metricColor: inkPrimary
-                )
+            .padding(.bottom, 10)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(goldHairline).frame(height: 0.75)
             }
 
-            // Category Distribution Pills
+            // Rule-Separated Architectural Summary Strip (zero Bento box nested cards)
+            HStack(spacing: 0) {
+                ledgerColumn(
+                    eyebrow: "CATALOGUED FOLIOS",
+                    metric: String(format: "%02d", snapshot.totalPieces),
+                    subtitle: "\(snapshot.ownedCount) active · \(snapshot.watchlistCount) watchlist"
+                )
+                verticalRule
+                ledgerColumn(
+                    eyebrow: "DISPATCHES & MTO",
+                    metric: String(format: "%02d", snapshot.inTransitCount + snapshot.commissionedCount),
+                    subtitle: snapshot.commissionedCount > 0
+                        ? "\(snapshot.inTransitCount) transit · \(snapshot.commissionedCount) commissioned"
+                        : (snapshot.inTransitCount == 0 ? "All dispatches settled" : "Active courier routes")
+                )
+                verticalRule
+                ledgerColumn(
+                    eyebrow: "RECORDED ROTATION",
+                    metric: "\(snapshot.totalWears)",
+                    subtitle: "\(snapshot.dossiersCount) spatial dossiers · \(snapshot.millsCount) mills"
+                )
+                verticalRule
+                ledgerColumn(
+                    eyebrow: "LANDED ARCHIVE VALUE",
+                    metric: snapshot.formattedValuation,
+                    subtitle: "Multi-currency cost basis"
+                )
+            }
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 3, style: .continuous).fill(cardBg))
+            .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(borderHairline, lineWidth: 1))
+
+            // Typographic Category Index
             if !snapshot.categoryBreakdown.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(snapshot.categoryBreakdown, id: \.0) { cat, count in
-                            HStack(spacing: 4) {
-                                Text(cat)
-                                    .font(.system(size: 11, weight: .medium))
-                                Text("\(count)")
-                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                    .opacity(0.75)
-                            }
-                            .foregroundStyle(inkPrimary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4.5)
-                            .background(Capsule().fill(insetBg))
-                            .overlay(Capsule().strokeBorder(borderHairline, lineWidth: 1))
+                HStack(spacing: 16) {
+                    ForEach(snapshot.categoryBreakdown, id: \.0) { cat, count in
+                        HStack(spacing: 5) {
+                            Text(cat.uppercased())
+                                .font(.system(size: 10, weight: .medium))
+                                .tracking(1.1)
+                                .foregroundStyle(inkPrimary)
+                            Text(String(format: "%02d", count))
+                                .font(.system(size: 10, weight: .regular, design: .monospaced))
+                                .foregroundStyle(accentGold)
                         }
                     }
                 }
             }
 
-            // Cover Grid of Top Pieces with Display-P3 OKLCH Swatches
+            // Honed Marble Gallery Plinth Grid
             ScrollView {
                 LazyVGrid(
                     columns: [
@@ -605,99 +612,106 @@ private struct AtelierQuickLookCoverView: View {
                     ],
                     spacing: 10
                 ) {
-                    ForEach(snapshot.topPieces) { piece in
-                        garmentCoverTile(piece)
+                    ForEach(Array(snapshot.topPieces.enumerated()), id: \.element.id) { idx, piece in
+                        garmentCoverTile(piece, folioIndex: idx + 1)
                     }
                 }
             }
         }
-        .padding(22)
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(canvasBg)
     }
 
-    private func kpiTile(eyebrow: String, metric: String, subtitle: String, metricColor: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private var verticalRule: some View {
+        Rectangle()
+            .fill(borderHairline)
+            .frame(width: 1, height: 42)
+    }
+
+    private func ledgerColumn(eyebrow: String, metric: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
             Text(eyebrow)
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(0.6)
+                .font(.system(size: 9.5, weight: .medium))
+                .tracking(1.1)
                 .foregroundStyle(inkSecondary)
             Text(metric)
-                .font(.system(size: 21, weight: .bold, design: .serif).monospacedDigit())
-                .foregroundStyle(metricColor)
+                .font(.system(size: 19, weight: .regular, design: .serif).monospacedDigit())
+                .foregroundStyle(inkPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.68)
             Text(subtitle)
-                .font(.system(size: 11))
+                .font(.system(size: 10.5))
                 .foregroundStyle(inkSecondary)
                 .lineLimit(1)
         }
-        .padding(12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(cardBg))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(borderHairline, lineWidth: 1))
     }
 
-    private func garmentCoverTile(_ piece: QuickLookGarmentSummary) -> some View {
+    private func garmentCoverTile(_ piece: QuickLookGarmentSummary, folioIndex: Int) -> some View {
         let swatch = resolveDisplayP3Swatch(oklch: piece.oklch, hex: piece.fallbackHex)
         let statusTint: Color = {
             switch piece.status {
-            case "Owned": return statusEmerald
-            case "In Transit": return accentLeather
-            case "Watchlist": return accentNavy
+            case "Owned": return statusVerdigris
+            case "Commissioned", "In Transit": return accentGold
             default: return inkSecondary
             }
         }()
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 9) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(swatch)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 26, height: 32)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.16), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75)
                     )
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(piece.brand.uppercased())
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .tracking(0.5)
-                        .foregroundStyle(accentLeather)
-                        .lineLimit(1)
+                    HStack {
+                        Text(piece.brand.uppercased())
+                            .font(.system(size: 9.5, weight: .medium))
+                            .tracking(0.9)
+                            .foregroundStyle(accentGold)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(String(format: "№ %02d", folioIndex))
+                            .font(.system(size: 9.5, weight: .regular, design: .monospaced))
+                            .foregroundStyle(inkSecondary)
+                    }
 
                     Text(piece.name)
-                        .font(.system(size: 13, weight: .semibold, design: .serif))
+                        .font(.system(size: 13, weight: .regular, design: .serif))
                         .foregroundStyle(inkPrimary)
                         .lineLimit(2)
                 }
-                Spacer(minLength: 0)
             }
 
             Text([piece.colorName, piece.fabricLabel, piece.sizeLabel].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.system(size: 11))
+                .font(.system(size: 10.5))
                 .foregroundStyle(inkSecondary)
                 .lineLimit(1)
 
             HStack {
                 Text(piece.formattedPrice)
-                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 11, weight: .regular, design: .monospaced))
                     .foregroundStyle(inkPrimary)
 
                 Spacer()
 
-                Text(piece.status)
-                    .font(.system(size: 10, weight: .semibold))
+                Text(piece.status.uppercased())
+                    .font(.system(size: 9, weight: .medium))
+                    .tracking(0.8)
                     .foregroundStyle(statusTint)
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(statusTint.opacity(0.14)))
             }
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(cardBg))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(borderHairline, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 3, style: .continuous).fill(cardBg))
+        .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(borderHairline, lineWidth: 1))
     }
 
     // MARK: - Self-Contained OKLCH / Hex -> Display-P3 Swatch Resolver

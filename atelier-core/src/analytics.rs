@@ -216,6 +216,9 @@ fn parse_status_value(val: &serde_json::Value) -> Option<GarmentStatus> {
     let s = val.as_str()?;
     match s.trim().to_ascii_lowercase().as_str() {
         "owned" => Some(GarmentStatus::Owned),
+        "commissioned" | "mto" | "bespoke" | "in production" | "made to order" => {
+            Some(GarmentStatus::Commissioned)
+        }
         "intransit" | "in transit" | "in_transit" | "shipping" => Some(GarmentStatus::InTransit),
         "watchlist" | "wishlist" => Some(GarmentStatus::Watchlist),
         "archived" | "retired" | "sold" => Some(GarmentStatus::Archived),
@@ -896,7 +899,7 @@ pub fn compute_wardrobe_analytics(
     for item in &replayed {
         match item.status {
             GarmentStatus::Owned => owned_count += 1,
-            GarmentStatus::InTransit => in_transit_count += 1,
+            GarmentStatus::Commissioned | GarmentStatus::InTransit => in_transit_count += 1,
             GarmentStatus::Watchlist => watchlist_count += 1,
             GarmentStatus::Archived => {}
         }
@@ -905,7 +908,10 @@ pub fn compute_wardrobe_analytics(
             total_wears = total_wears.saturating_add(item.wear_count);
         }
 
-        if matches!(item.status, GarmentStatus::Owned | GarmentStatus::InTransit) {
+        if matches!(
+            item.status,
+            GarmentStatus::Owned | GarmentStatus::Commissioned | GarmentStatus::InTransit
+        ) {
             if item
                 .care
                 .cedar_rest_until_ms

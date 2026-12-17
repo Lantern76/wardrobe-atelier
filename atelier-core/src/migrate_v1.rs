@@ -524,6 +524,7 @@ async fn migrate_json_internal(
             migrated_outfits,
         )
         .await?;
+    store.ensure_heritage_directory_seeded().await?;
 
     // Strict post-commit count & ID parity verification against the live store.
     let stored_items = store.list_items().await?;
@@ -588,6 +589,14 @@ struct NativeV2BackupEnvelope {
     #[serde(default)]
     outfits: Vec<SpatialOutfit>,
     #[serde(default)]
+    makers: Vec<MakerRecord>,
+    #[serde(default)]
+    mills: Vec<MaterialMillRecord>,
+    #[serde(default)]
+    dossiers: Vec<ItemSpatialDossier>,
+    #[serde(default)]
+    custom_lasts: Vec<LastGeometrySpec>,
+    #[serde(default)]
     embedded_blobs: Vec<EmbeddedV2MediaBlob>,
 }
 
@@ -603,11 +612,17 @@ fn is_v2_json_payload(root: &Value) -> bool {
     match root {
         Value::Object(map) => {
             if let Some(sv) = map.get("schema_version").and_then(Value::as_str) {
-                if sv.starts_with("2.") {
+                if sv.starts_with("2.") || sv.starts_with("3.") {
                     return true;
                 }
             }
-            if map.contains_key("embedded_blobs") || map.contains_key("events") {
+            if map.contains_key("embedded_blobs")
+                || map.contains_key("events")
+                || map.contains_key("makers")
+                || map.contains_key("mills")
+                || map.contains_key("dossiers")
+                || map.contains_key("custom_lasts")
+            {
                 return true;
             }
             if let Some(items) = map.get("items").and_then(Value::as_array) {
@@ -659,10 +674,14 @@ async fn import_v2_json_root(
                 || map.contains_key("sizes")
                 || map.contains_key("outfits")
                 || map.contains_key("events")
+                || map.contains_key("makers")
+                || map.contains_key("mills")
+                || map.contains_key("dossiers")
+                || map.contains_key("custom_lasts")
                 || map.contains_key("schema_version") =>
         {
             serde_json::from_value(root).map_err(|e| AtelierError::MigrationError {
-                reason: format!("Failed parsing v2 wardrobe backup envelope: {e}"),
+                reason: format!("Failed parsing v2/v3 wardrobe backup envelope: {e}"),
             })?
         }
         Value::Array(_) => {
@@ -675,6 +694,10 @@ async fn import_v2_json_root(
                 events: Vec::new(),
                 sizes: Vec::new(),
                 outfits: Vec::new(),
+                makers: Vec::new(),
+                mills: Vec::new(),
+                dossiers: Vec::new(),
+                custom_lasts: Vec::new(),
                 embedded_blobs: Vec::new(),
             }
         }
@@ -688,6 +711,10 @@ async fn import_v2_json_root(
                 events: Vec::new(),
                 sizes: Vec::new(),
                 outfits: Vec::new(),
+                makers: Vec::new(),
+                mills: Vec::new(),
+                dossiers: Vec::new(),
+                custom_lasts: Vec::new(),
                 embedded_blobs: Vec::new(),
             }
         }
@@ -797,6 +824,15 @@ async fn import_v2_json_root(
             envelope.outfits,
         )
         .await?;
+    store
+        .bulk_upsert_v3_entities(
+            envelope.makers,
+            envelope.mills,
+            envelope.dossiers,
+            envelope.custom_lasts,
+        )
+        .await?;
+    store.ensure_heritage_directory_seeded().await?;
 
     let stored_items = store.list_items().await?;
     let stored_sizes = store.list_sizes().await?;
@@ -1978,6 +2014,7 @@ fn convert_v1_item(
         || financials.retail_price_minor.is_some()
         || !order_ref.is_empty()
         || status == GarmentStatus::Owned
+        || status == GarmentStatus::Commissioned
         || status == GarmentStatus::InTransit
     {
         let payload = serde_json::json!({

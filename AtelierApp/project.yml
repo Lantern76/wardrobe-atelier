@@ -2,7 +2,7 @@ name: AtelierApp
 options:
   bundleIdPrefix: com.wardrobeatelier
   deploymentTarget:
-    macOS: "14.0"
+    macOS: "15.0"
   xcodeVersion: "16.0"
   createIntermediateGroups: true
   generateEmptyDirectories: true
@@ -10,7 +10,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.10"
-    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
     DEAD_CODE_STRIPPING: YES
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     ENABLE_HARDENED_RUNTIME: NO
@@ -41,7 +41,7 @@ targets:
   AtelierApp:
     type: application
     platform: macOS
-    deploymentTarget: "14.0"
+    deploymentTarget: "15.0"
     sources:
       - path: Sources
       - path: Generated
@@ -111,7 +111,7 @@ targets:
   AtelierQuickLook:
     type: app-extension
     platform: macOS
-    deploymentTarget: "14.0"
+    deploymentTarget: "15.0"
     sources:
       - path: ../AtelierQuickLook
         excludes:
@@ -142,13 +142,16 @@ targets:
   AtelierAppTests:
     type: bundle.unit-test
     platform: macOS
-    deploymentTarget: "14.0"
+    deploymentTarget: "15.0"
     sources:
       - path: Tests
       - path: Generated
         excludes:
           - "*.h"
           - "*.modulemap"
+      - path: Sources/DesignSystem/AtelierTheme.swift
+      - path: Sources/DesignSystem/AtelierTypography.swift
+      - path: Sources/Shaders/MaterialShaderModifiers.swift
       - path: Sources/Intelligence/Tier0VisionPipeline.swift
       - path: Sources/Intelligence/ModelPackManager.swift
       - path: Resources/Fonts
@@ -160,6 +163,7 @@ targets:
       - sdk: Security.framework
       - sdk: CoreFoundation.framework
       - sdk: SystemConfiguration.framework
+      - sdk: Metal.framework
       - sdk: Vision.framework
       - sdk: CoreML.framework
       - sdk: PDFKit.framework

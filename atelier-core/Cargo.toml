@@ -4,9 +4,9 @@ resolver = "2"
 
 [package]
 name = "atelier-core"
-version = "2.0.0"
+version = "3.0.0"
 edition = "2021"
-description = "Wardrobe Atelier v2.0 offline multimodal core engine (LanceDB + BLAKE3 + UniFFI)"
+description = "Wardrobe Atelier v3.0 offline multimodal core engine (LanceDB + BLAKE3 + UniFFI)"
 license = "MIT"
 
 [lib]

@@ -437,16 +437,20 @@ fn test_closet_time_scrubber_historical_replay_and_multicurrency_analytics() {
 #[test]
 fn test_heritage_last_translation_graph_12_lasts_and_anatomical_zones() {
     let lasts = builtin_heritage_lasts();
-    assert_eq!(lasts.len(), 12);
+    assert_eq!(lasts.len(), 36);
 
     let expected_ids = [
         "alden-barrie",
         "alden-trubalance",
         "alden-aberdeen",
         "alden-grant",
+        "alden-van",
         "cj-325",
         "cj-348",
+        "cj-365",
         "cj-375",
+        "carmina-rain",
+        "trickers-4497s",
         "eg-202",
         "eg-82",
         "jl-7000",
@@ -886,7 +890,7 @@ fn test_1000_item_stress_and_latency_benchmarks() {
     let tmp = tempfile::tempdir().expect("tempdir should create");
     let vault_path = tmp.path().to_string_lossy().into_owned();
     let engine = AtelierVaultEngine::open(vault_path).expect("AtelierVaultEngine::open should succeed");
-    assert_eq!(engine.list_heritage_lasts().len(), 12);
+    assert_eq!(engine.list_heritage_lasts().len(), 36);
     let fit = engine
         .predict_last_fit(
             "alden-barrie".to_string(),
@@ -1071,6 +1075,150 @@ fn test_atelier_vault_engine_end_to_end_persistence_scrubber_and_simulator() {
     assert_eq!(snap.watchlist_count, 1);
     assert_eq!(snap.total_wears, 2);
     assert!(snap.conditioning_due_items.is_empty());
+}
+
+#[test]
+fn test_v3_spatial_dossier_gazetteer_route_and_tailor_work_order() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let vault_path = dir.path().join("v3_vault");
+    let engine =
+        AtelierVaultEngine::open(vault_path.to_string_lossy().to_string()).expect("open v3 vault");
+
+    // Seeded directory should contain heritage houses & mills
+    let makers = engine.list_makers().expect("list_makers");
+    let mills = engine.list_material_mills().expect("list_material_mills");
+    assert!(makers.len() >= 9, "Expected seeded heritage makers");
+    assert!(mills.len() >= 6, "Expected seeded material mills");
+
+    let northampton_hits = engine.lookup_workshop_gazetteer("Crockett".to_string());
+    assert!(!northampton_hits.is_empty());
+    assert!(northampton_hits[0].city.contains("Northampton"));
+
+    // Insert a Commissioned bespoke/MTO boot
+    let boot = make_test_item(
+        "v3-cj-islay",
+        "Islay Scotch Grain Brogue Boot",
+        "Crockett & Jones",
+        GarmentCategory::Footwear,
+        GarmentStatus::Commissioned,
+        SeasonTag::FallWinter,
+        "#5C3822",
+        FabricType::PebbleGrainCalf,
+        CurrencyCode::Gbp,
+        56_500,
+        Some(64_000),
+        3_000,
+        0,
+        1_760_000_000_000,
+    );
+    engine.upsert_item(boot).expect("upsert commissioned boot");
+
+    // Attach spatial dossier with blueprint margin pins & vernier measurements
+    let dossier = ItemSpatialDossier {
+        item_id: "v3-cj-islay".to_string(),
+        maker_id: Some("maker-crockett-jones".to_string()),
+        mill_id: Some("mill-annonay".to_string()),
+        measurements: Some(GarmentMeasurements {
+            chest_mm: None,
+            shoulder_mm: None,
+            sleeve_mm: None,
+            length_mm: None,
+            waist_mm: None,
+            rise_mm: None,
+            thigh_mm: None,
+            inseam_mm: None,
+            hem_mm: None,
+            foot_length_mm: Some(279.0),
+            ball_girth_mm: Some(249.0),
+            instep_girth_mm: Some(254.0),
+            heel_width_mm: Some(67.0),
+            reference_last_id: Some("cj-365".to_string()),
+        }),
+        detail_pins: vec![
+            SpatialDetailPin {
+                id: "pin-welt".to_string(),
+                u: 0.34,
+                v: 0.78,
+                z: 0.04,
+                margin_side: DetailPinMarginSide::Left,
+                kind: DetailPinKind::Craft,
+                title: "360° Goodyear Storm Welt".to_string(),
+                note: "Barbour linen thread · 7 SPI".to_string(),
+                alteration_cost_minor: None,
+                macro_asset_hash: None,
+            },
+            SpatialDetailPin {
+                id: "pin-tip".to_string(),
+                u: 0.72,
+                v: 0.84,
+                z: 0.05,
+                margin_side: DetailPinMarginSide::Right,
+                kind: DetailPinKind::Alteration,
+                title: "Install Flush Brass Toe Plates".to_string(),
+                note: "Lulu flushed triumph toe taps prior to maiden wear".to_string(),
+                alteration_cost_minor: Some(4500),
+                macro_asset_hash: None,
+            },
+        ],
+        waypoints: Vec::new(),
+        commission_stage: Some("Hand-lasting & storm welt stitching".to_string()),
+        target_dispatch_label: Some("EST. JAN 2027".to_string()),
+        updated_at_ms: 1_760_000_050_000,
+    };
+    engine
+        .upsert_item_dossier(dossier)
+        .expect("upsert_item_dossier");
+
+    let fetched = engine
+        .get_item_dossier("v3-cj-islay".to_string())
+        .expect("get_item_dossier")
+        .expect("dossier exists");
+    assert_eq!(fetched.detail_pins.len(), 2);
+
+    // Resolve supply-chain route (Annonay -> Northampton -> New Orleans)
+    let supply_route = engine
+        .resolve_item_route(
+            "v3-cj-islay".to_string(),
+            "New Orleans, LA".to_string(),
+            29.9511,
+            -90.0715,
+            true,
+        )
+        .expect("resolve supply chain route");
+    assert_eq!(supply_route.len(), 3);
+    assert_eq!(supply_route[0].hub_code.as_deref(), Some("MILL"));
+    assert_eq!(supply_route[1].hub_code.as_deref(), Some("MAKER"));
+    assert_eq!(supply_route[2].hub_code.as_deref(), Some("VAULT"));
+
+    // Custom last persistence & merge into list_heritage_lasts
+    let custom_last = LastGeometrySpec {
+        last_id: "gaziano-deco".to_string(),
+        maker: "Gaziano & Girling".to_string(),
+        last_name: "Deco".to_string(),
+        toe_shape: "Chiseled".to_string(),
+        toe_box_allowance_mm: 16.5,
+        ball_width_delta_mm: -2.0,
+        instep_height_delta_mm: -0.8,
+        heel_cup_delta_mm: -1.0,
+        uk_to_us_offset: 0.5,
+    };
+    engine
+        .upsert_custom_heritage_last(custom_last)
+        .expect("upsert custom last");
+    assert_eq!(engine.list_heritage_lasts().len(), 37);
+
+    // Export 1-page Typst Tailor / Cobbler Work-Order Ticket PDF
+    let pdf_out = dir.path().join("islay_work_order.pdf");
+    let export_res = engine
+        .export_tailor_work_order(
+            "v3-cj-islay".to_string(),
+            pdf_out.to_string_lossy().to_string(),
+            "Private Archive".to_string(),
+        )
+        .expect("export_tailor_work_order");
+    assert!(pdf_out.is_file());
+    assert_eq!(export_res.pdf_blake3_hash.len(), 64);
+    assert_eq!(export_res.pin_count, 2);
 }
 
 #[test]
