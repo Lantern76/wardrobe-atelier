@@ -18,13 +18,89 @@ impl VaultCoordinator {
         std::fs::create_dir_all(root_dir).map_err(|e| AtelierError::VaultError {
             reason: format!("Failed creating vault root {}: {e}", root_dir.display()),
         })?;
-        let blobs = media_blob::MediaBlobStore::new(&root_dir.join("v2").join("blobs"))?;
-        let db = lancedb_store::LanceVaultStore::open(&root_dir.join("v2").join("lancedb")).await?;
-        Ok(Self {
+
+        let v2_dir = root_dir.join("v2");
+        let lancedb_dir = v2_dir.join("lancedb");
+        let v3_marker_path = v2_dir.join(".v3_upgraded_marker");
+        let existing_v2_vault = lancedb_dir.join("items.arrow").is_file()
+            || lancedb_dir.join("wal.jsonl").is_file();
+
+        if existing_v2_vault && !v3_marker_path.is_file() {
+            let _ = apfs_snapshot::snapshot_vault_dir(root_dir, "v2-pre-v3-upgrade");
+        }
+
+        let blobs = media_blob::MediaBlobStore::new(&v2_dir.join("blobs"))?;
+        let db = lancedb_store::LanceVaultStore::open(&lancedb_dir).await?;
+        let coord = Self {
             root_dir: root_dir.to_path_buf(),
             db,
             blobs,
-        })
+        };
+
+        coord.ensure_heritage_directory_seeded().await?;
+
+        if existing_v2_vault && !v3_marker_path.is_file() {
+            let marker_json = serde_json::json!({
+                "schema_version": "3.0.0",
+                "upgraded_at_ms": chrono::Utc::now().timestamp_millis(),
+            });
+            if let Ok(bytes) = serde_json::to_vec_pretty(&marker_json) {
+                let _ = std::fs::write(&v3_marker_path, bytes);
+            }
+        }
+
+        Ok(coord)
+    }
+
+    /// Seeds the built-in heritage Houses & Material Mills directory when empty and backfills
+    /// inferred Maker/Mill records for any existing items in the vault.
+    pub async fn ensure_heritage_directory_seeded(&self) -> Result<(), AtelierError> {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let existing_makers = self.db.list_makers().await?;
+        let existing_mills = self.db.list_mills().await?;
+        let existing_items = self.db.list_items().await?;
+
+        let mut makers_to_insert = Vec::new();
+        let mut mills_to_insert = Vec::new();
+
+        if existing_makers.is_empty() {
+            makers_to_insert.extend(crate::gazetteer::builtin_makers_directory(now_ms));
+        }
+        if existing_mills.is_empty() {
+            mills_to_insert.extend(crate::gazetteer::builtin_mills_directory(now_ms));
+        }
+
+        let mut known_maker_ids: std::collections::HashSet<String> = existing_makers
+            .iter()
+            .map(|m| m.id.clone())
+            .chain(makers_to_insert.iter().map(|m| m.id.clone()))
+            .collect();
+        let mut known_mill_ids: std::collections::HashSet<String> = existing_mills
+            .iter()
+            .map(|m| m.id.clone())
+            .chain(mills_to_insert.iter().map(|m| m.id.clone()))
+            .collect();
+
+        for item in &existing_items {
+            if !item.brand.trim().is_empty() {
+                let inferred = crate::gazetteer::infer_maker_for_brand(&item.brand, now_ms);
+                if known_maker_ids.insert(inferred.id.clone()) {
+                    makers_to_insert.push(inferred);
+                }
+            }
+            if let Some(mill) = crate::gazetteer::infer_mill_for_item(item, now_ms) {
+                if known_mill_ids.insert(mill.id.clone()) {
+                    mills_to_insert.push(mill);
+                }
+            }
+        }
+
+        if !makers_to_insert.is_empty() || !mills_to_insert.is_empty() {
+            self.db
+                .bulk_upsert_v3_entities(makers_to_insert, mills_to_insert, Vec::new(), Vec::new())
+                .await?;
+        }
+        Ok(())
     }
 
     pub async fn list_items(&self) -> Result<Vec<ItemRecord>, AtelierError> {
@@ -36,7 +112,16 @@ impl VaultCoordinator {
     }
 
     pub async fn upsert_item(&self, item: ItemRecord) -> Result<ItemRecord, AtelierError> {
-        self.db.upsert_item(item).await
+        let saved = self.db.upsert_item(item).await?;
+        if !saved.brand.trim().is_empty() {
+            let inferred =
+                crate::gazetteer::infer_maker_for_brand(&saved.brand, saved.updated_at_ms);
+            let makers = self.db.list_makers().await?;
+            if !makers.iter().any(|m| m.id == inferred.id) {
+                let _ = self.db.upsert_maker(inferred).await?;
+            }
+        }
+        Ok(saved)
     }
 
     pub async fn delete_item(&self, item_id: &str) -> Result<bool, AtelierError> {
@@ -117,6 +202,74 @@ impl VaultCoordinator {
 
     pub async fn delete_outfit(&self, outfit_id: &str) -> Result<bool, AtelierError> {
         self.db.delete_outfit(outfit_id).await
+    }
+
+    pub async fn list_makers(&self) -> Result<Vec<MakerRecord>, AtelierError> {
+        self.db.list_makers().await
+    }
+
+    pub async fn upsert_maker(&self, maker: MakerRecord) -> Result<MakerRecord, AtelierError> {
+        self.db.upsert_maker(maker).await
+    }
+
+    pub async fn delete_maker(&self, maker_id: &str) -> Result<bool, AtelierError> {
+        self.db.delete_maker(maker_id).await
+    }
+
+    pub async fn list_mills(&self) -> Result<Vec<MaterialMillRecord>, AtelierError> {
+        self.db.list_mills().await
+    }
+
+    pub async fn upsert_mill(
+        &self,
+        mill: MaterialMillRecord,
+    ) -> Result<MaterialMillRecord, AtelierError> {
+        self.db.upsert_mill(mill).await
+    }
+
+    pub async fn delete_mill(&self, mill_id: &str) -> Result<bool, AtelierError> {
+        self.db.delete_mill(mill_id).await
+    }
+
+    pub async fn list_dossiers(&self) -> Result<Vec<ItemSpatialDossier>, AtelierError> {
+        self.db.list_dossiers().await
+    }
+
+    pub async fn get_dossier(
+        &self,
+        item_id: &str,
+    ) -> Result<Option<ItemSpatialDossier>, AtelierError> {
+        self.db.get_dossier(item_id).await
+    }
+
+    pub async fn upsert_dossier(
+        &self,
+        dossier: ItemSpatialDossier,
+    ) -> Result<ItemSpatialDossier, AtelierError> {
+        self.db.upsert_dossier(dossier).await
+    }
+
+    pub async fn list_custom_lasts(&self) -> Result<Vec<LastGeometrySpec>, AtelierError> {
+        self.db.list_custom_lasts().await
+    }
+
+    pub async fn upsert_custom_last(
+        &self,
+        last: LastGeometrySpec,
+    ) -> Result<LastGeometrySpec, AtelierError> {
+        self.db.upsert_custom_last(last).await
+    }
+
+    pub async fn bulk_upsert_v3_entities(
+        &self,
+        makers: Vec<MakerRecord>,
+        mills: Vec<MaterialMillRecord>,
+        dossiers: Vec<ItemSpatialDossier>,
+        custom_lasts: Vec<LastGeometrySpec>,
+    ) -> Result<(), AtelierError> {
+        self.db
+            .bulk_upsert_v3_entities(makers, mills, dossiers, custom_lasts)
+            .await
     }
 
     pub async fn export_json_backup(&self, target_path: &Path) -> Result<String, AtelierError> {

@@ -9,7 +9,7 @@ set -euo pipefail
 #   4. Bundled offline SIL OFL variable fonts < 3.5 MB
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DMG_PATH="${1:-$REPO_ROOT/release-assets/Wardrobe-Atelier-v2-macOS.dmg}"
+DMG_PATH="${1:-$REPO_ROOT/release-assets/Wardrobe-Atelier-v3-macOS.dmg}"
 APP_PATH="${2:-$REPO_ROOT/build/Build/Products/Release/Wardrobe Atelier.app}"
 
 HARD_LIMIT_BYTES=52428800   # 50.00 MiB HARD CI FAIL GATE
@@ -22,7 +22,7 @@ file_size_bytes() {
 }
 
 echo "================================================================"
-echo " Wardrobe Atelier v2.0 — Release Guardrail Verification"
+echo " Wardrobe Atelier v3.0 — Release Guardrail Verification"
 echo "================================================================"
 
 # ------------------------------------------------------------------------------

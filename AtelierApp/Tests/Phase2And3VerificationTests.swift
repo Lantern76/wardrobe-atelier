@@ -1,7 +1,11 @@
 import Foundation
+import SwiftUI
 import XCTest
 #if canImport(AtelierCore)
 import AtelierCore
+#endif
+#if canImport(AtelierApp)
+@testable import AtelierApp
 #endif
 
 final class Phase2And3VerificationTests: XCTestCase {
@@ -163,9 +167,16 @@ final class Phase2And3VerificationTests: XCTestCase {
         let vaultRoot = tempWorkspaceURL.appendingPathComponent("vault", isDirectory: true)
         let engine = try AtelierVaultEngine.open(vaultRootDir: vaultRoot.path)
 
-        // 3a) Heritage Footwear Last Knowledge Graph (12 lasts + Alden Barrie US 9 D -> C&J 325 UK 8.5 E)
+        // 3a) Heritage Footwear Last Knowledge Graph (36+ lasts + Alden Barrie US 9 D -> C&J 325 UK 8.5 E)
         let heritageLasts = engine.listHeritageLasts()
-        XCTAssertEqual(heritageLasts.count, 12)
+        XCTAssertGreaterThanOrEqual(heritageLasts.count, 36)
+        let lastIds = Set(heritageLasts.map(\.lastId))
+        for expectedV3Last in ["cj-365", "carmina-rain", "alden-van", "trickers-4497s"] {
+            XCTAssertTrue(
+                lastIds.contains(expectedV3Last),
+                "Expected v3 heritage last catalog to contain '\(expectedV3Last)'"
+            )
+        }
 
         let fitPrediction = try engine.predictLastFit(
             benchmarkLastId: "alden-barrie",
@@ -283,6 +294,156 @@ final class Phase2And3VerificationTests: XCTestCase {
             )
             XCTAssertGreaterThan(month24.projectedWears, month1.projectedWears)
         }
+    }
+
+    // MARK: - 4. Wardrobe Atelier v3.0: Marble Theme, Commissioned Dossiers, Supply-Chain Routes & Tailor Work Order
+
+    func testV3MarbleThemeCommissionedDossierRoutesAndWorkOrder() throws {
+        // 4a) Default System-Adaptive Honed Carrara & Pietra Grey Marble Theme Resolution
+        XCTAssertEqual(AtelierAppearanceMode.fromPersistedRawValue("system"), .system)
+        XCTAssertEqual(AtelierAppearanceMode.fromPersistedRawValue("archivalLinen"), .carraraMarble)
+        XCTAssertEqual(AtelierAppearanceMode.fromPersistedRawValue("candlelitAtelier"), .pietraMarble)
+        XCTAssertEqual(AtelierPalette.resolve(for: .dark, mode: .system), .pietraMarble)
+        XCTAssertEqual(AtelierPalette.resolve(for: .light, mode: .system), .carraraMarble)
+
+        // 4b) Vault Engine v3: Makers, Mills, Commissioned Garment, Spatial Dossier, Supply-Chain Route & Work-Order PDF
+        let vaultRoot = tempWorkspaceURL.appendingPathComponent("v3-vault", isDirectory: true)
+        let engine = try AtelierVaultEngine.open(vaultRootDir: vaultRoot.path)
+
+        let makers = try engine.listMakers()
+        let mills = try engine.listMaterialMills()
+        XCTAssertGreaterThanOrEqual(makers.count, 9, "Expected seeded heritage makers directory")
+        XCTAssertGreaterThanOrEqual(mills.count, 6, "Expected seeded material mills & tanneries directory")
+        XCTAssertTrue(makers.contains(where: { $0.id == "maker-crockett-jones" }))
+        XCTAssertTrue(mills.contains(where: { $0.id == "mill-annonay" }))
+
+        let nowMs: Int64 = 1_766_000_000_000
+        let commissionedBoot = makeGarmentRecord(
+            id: "v3-commissioned-islay",
+            name: "Islay Scotch Pebble Grain Country Boot",
+            brand: "Crockett & Jones",
+            category: .footwear,
+            status: .commissioned,
+            season: .fallWinter,
+            hex: "#5C3822",
+            colorName: "Dark Brown Scotch Grain",
+            priceMinor: 59_500,
+            wearCount: 0,
+            timestampMs: nowMs
+        )
+        let savedBoot = try engine.upsertItem(item: commissionedBoot)
+        XCTAssertEqual(savedBoot.status, .commissioned)
+
+        let dossier = ItemSpatialDossier(
+            itemId: savedBoot.id,
+            makerId: "maker-crockett-jones",
+            millId: "mill-annonay",
+            measurements: GarmentMeasurements(
+                chestMm: nil,
+                shoulderMm: nil,
+                sleeveMm: nil,
+                lengthMm: nil,
+                waistMm: nil,
+                riseMm: nil,
+                thighMm: nil,
+                inseamMm: nil,
+                hemMm: nil,
+                footLengthMm: 276.0,
+                ballGirthMm: 249.0,
+                instepGirthMm: 253.0,
+                heelWidthMm: 66.5,
+                referenceLastId: "cj-365"
+            ),
+            detailPins: [
+                SpatialDetailPin(
+                    id: "pin-storm-welt",
+                    u: 0.35,
+                    v: 0.76,
+                    z: 0.04,
+                    marginSide: .left,
+                    kind: .craft,
+                    title: "360° Goodyear Storm Welt",
+                    note: "Annonay Highland Scotch grain upper stitched to Dainite studded sole",
+                    alterationCostMinor: nil,
+                    macroAssetHash: nil
+                ),
+                SpatialDetailPin(
+                    id: "pin-brass-plates",
+                    u: 0.72,
+                    v: 0.83,
+                    z: 0.05,
+                    marginSide: .right,
+                    kind: .alteration,
+                    title: "Flush Triumph Brass Toe Plates",
+                    note: "Recessed cobbler toe plate installation prior to delivery",
+                    alterationCostMinor: 4_500,
+                    macroAssetHash: nil
+                )
+            ],
+            waypoints: [],
+            commissionStage: "Northampton lasting room & storm-welt stitching",
+            targetDispatchLabel: "SCHEDULED DISPATCH · JAN 2027",
+            updatedAtMs: nowMs
+        )
+
+        _ = try engine.upsertItemDossier(dossier: dossier)
+        let fetchedDossier = try XCTUnwrap(
+            try engine.getItemDossier(itemId: savedBoot.id),
+            "Expected persisted ItemSpatialDossier for commissioned boot"
+        )
+        XCTAssertEqual(fetchedDossier.makerId, "maker-crockett-jones")
+        XCTAssertEqual(fetchedDossier.millId, "mill-annonay")
+        XCTAssertEqual(fetchedDossier.detailPins.count, 2)
+
+        // Supply-chain route resolution (Annonay Tannery -> Northampton Benchroom -> Destination Vault)
+        let supplyRoute = try engine.resolveItemRoute(
+            itemId: savedBoot.id,
+            destinationCity: "New Orleans, LA",
+            destinationLat: 29.9511,
+            destinationLon: -90.0715,
+            supplyChainMode: true
+        )
+        XCTAssertGreaterThanOrEqual(supplyRoute.count, 3)
+        XCTAssertEqual(supplyRoute.first?.hubCode, "MILL")
+
+        // Custom heritage last persistence & catalog merge
+        let initialLastCount = engine.listHeritageLasts().count
+        let customLast = LastGeometrySpec(
+            lastId: "stcrispins-classic",
+            maker: "Saint Crispin's",
+            lastName: "Classic",
+            toeShape: "Viennese Soft Chisel",
+            toeBoxAllowanceMm: 16.4,
+            ballWidthDeltaMm: -0.6,
+            instepHeightDeltaMm: -0.4,
+            heelCupDeltaMm: -0.8,
+            ukToUsOffset: 1.0
+        )
+        let savedCustomLast = try engine.upsertCustomHeritageLast(spec: customLast)
+        XCTAssertEqual(savedCustomLast.lastId, "stcrispins-classic")
+        let updatedLasts = engine.listHeritageLasts()
+        XCTAssertEqual(updatedLasts.count, initialLastCount + 1)
+        XCTAssertTrue(updatedLasts.contains(where: { $0.lastId == "stcrispins-classic" }))
+
+        // Export 1-page Tailor & Cobbler Work-Order Ticket PDF
+        let workOrderURL = tempWorkspaceURL.appendingPathComponent("Islay_Tailor_Work_Order.pdf")
+        let exportResult = try engine.exportTailorWorkOrder(
+            itemId: savedBoot.id,
+            outputPdfPath: workOrderURL.path,
+            ownerDisplayName: "Atelier Client"
+        )
+        XCTAssertEqual(exportResult.itemId, savedBoot.id)
+        XCTAssertEqual(exportResult.pinCount, 2)
+        XCTAssertEqual(exportResult.pdfBlake3Hash.count, 64)
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: workOrderURL.path),
+            "Expected exported work-order PDF on disk at \(workOrderURL.path)"
+        )
+        let pdfData = try Data(contentsOf: workOrderURL)
+        XCTAssertTrue(
+            pdfData.starts(with: Data("%PDF-".utf8)),
+            "Expected exported tailor work-order file to begin with %PDF- header"
+        )
     }
 
     // MARK: - Helpers

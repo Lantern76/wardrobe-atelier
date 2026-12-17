@@ -212,6 +212,166 @@ public extension View {
             isEnabled: active
         )
     }
+
+    /// Applies the stitchable Honed Carrara (Light) / Pietra Grey (Dark) mineral stone plinth shader.
+    func atelierHonedMarblePlinth(
+        isDark: Bool,
+        veinSubtlety: Float = 0.85,
+        isEnabled: Bool = true
+    ) -> some View {
+        modifier(
+            AtelierHonedMarblePlinthModifier(
+                isDark: isDark,
+                veinSubtlety: veinSubtlety,
+                isEnabled: isEnabled
+            )
+        )
+    }
+
+    /// Applies anisotropic brushed 24k Champagne / Dore Gold metallic sheen to seals and brass hardware.
+    func atelierBrushedGoldSheen(
+        lightOffset: CGSize = .zero,
+        isEnabled: Bool = true
+    ) -> some View {
+        modifier(
+            AtelierBrushedGoldModifier(
+                lightOffset: lightOffset,
+                isEnabled: isEnabled
+            )
+        )
+    }
+
+    /// Applies cached Z-axis optical depth pushback (blur + atmospheric stone haze) for Spatial Dossier layers.
+    func atelierSpatialDepthPushback(
+        depth: Double,
+        isDark: Bool
+    ) -> some View {
+        modifier(
+            AtelierSpatialDepthPushbackModifier(
+                depth: depth,
+                isDark: isDark
+            )
+        )
+    }
+}
+
+private struct AtelierHonedMarblePlinthModifier: ViewModifier {
+    let isDark: Bool
+    let veinSubtlety: Float
+    let isEnabled: Bool
+    @State private var measuredSize: CGSize = CGSize(width: 320, height: 380)
+
+    func body(content: Content) -> some View {
+        let active = isEnabled && AtelierMetalRuntime.supportsStitchableShaders && AtelierMetalRuntime.supportsMarbleShaders
+        content
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: MaterialSwatchSizeKey.self, value: proxy.size)
+                }
+            )
+            .onPreferenceChange(MaterialSwatchSizeKey.self) { sz in
+                if abs(sz.width - measuredSize.width) > 1 || abs(sz.height - measuredSize.height) > 1 {
+                    measuredSize = sz
+                }
+            }
+            .colorEffect(
+                ShaderLibrary.honedMarblePlinth(
+                    .float2(Float(max(measuredSize.width, 32)), Float(max(measuredSize.height, 32))),
+                    .float(isDark ? 1.0 : 0.0),
+                    .float(min(max(veinSubtlety, 0.0), 1.0))
+                ),
+                isEnabled: active
+            )
+    }
+}
+
+private struct AtelierBrushedGoldModifier: ViewModifier {
+    let lightOffset: CGSize
+    let isEnabled: Bool
+    @State private var measuredSize: CGSize = CGSize(width: 180, height: 64)
+    @State private var hoverLight: CGPoint = CGPoint(x: -0.28, y: -0.35)
+
+    func body(content: Content) -> some View {
+        let active = isEnabled && AtelierMetalRuntime.supportsStitchableShaders && AtelierMetalRuntime.supportsMarbleShaders
+        let lx = Float(hoverLight.x) + Float(max(min(lightOffset.width / 200.0, 0.5), -0.5))
+        let ly = Float(hoverLight.y) + Float(max(min(lightOffset.height / 200.0, 0.5), -0.5))
+        content
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: MaterialSwatchSizeKey.self, value: proxy.size)
+                }
+            )
+            .onPreferenceChange(MaterialSwatchSizeKey.self) { sz in
+                if abs(sz.width - measuredSize.width) > 1 || abs(sz.height - measuredSize.height) > 1 {
+                    measuredSize = sz
+                }
+            }
+            .colorEffect(
+                ShaderLibrary.brushedChampagneGold(
+                    .float2(Float(max(measuredSize.width, 16)), Float(max(measuredSize.height, 16))),
+                    .float2(lx, ly)
+                ),
+                isEnabled: active
+            )
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                switch phase {
+                case .active(let pt):
+                    let w = max(measuredSize.width, 1.0)
+                    let h = max(measuredSize.height, 1.0)
+                    hoverLight = CGPoint(
+                        x: max(min((pt.x / w) * 2.0 - 1.0, 1.0), -1.0),
+                        y: max(min((pt.y / h) * 2.0 - 1.0, 1.0), -1.0)
+                    )
+                case .ended:
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        hoverLight = CGPoint(x: -0.28, y: -0.35)
+                    }
+                }
+            }
+    }
+}
+
+private struct AtelierSpatialDepthPushbackModifier: ViewModifier {
+    let depth: Double
+    let isDark: Bool
+    @State private var measuredSize: CGSize = CGSize(width: 640, height: 640)
+
+    func body(content: Content) -> some View {
+        let clamped = min(max(depth, 0.0), 1.0)
+        let active = clamped > 0.01 && AtelierMetalRuntime.supportsStitchableShaders && AtelierMetalRuntime.supportsMarbleShaders
+        content
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: MaterialSwatchSizeKey.self, value: proxy.size)
+                }
+            )
+            .onPreferenceChange(MaterialSwatchSizeKey.self) { sz in
+                if abs(sz.width - measuredSize.width) > 2 || abs(sz.height - measuredSize.height) > 2 {
+                    measuredSize = sz
+                }
+            }
+            .scaleEffect(1.0 - clamped * 0.085)
+            .blur(radius: clamped * 9.0, opaque: false)
+            .colorEffect(
+                ShaderLibrary.dossierDepthAtmosphere(
+                    .float2(Float(max(measuredSize.width, 64)), Float(max(measuredSize.height, 64))),
+                    .float(Float(clamped)),
+                    .float(isDark ? 1.0 : 0.0)
+                ),
+                isEnabled: active
+            )
+            .opacity(1.0 - clamped * 0.34)
+    }
+}
+
+public extension AtelierMetalRuntime {
+    static let supportsMarbleShaders: Bool = {
+        guard let device = sharedDevice,
+              let defaultLibrary = device.makeDefaultLibrary() else {
+            return false
+        }
+        return defaultLibrary.makeFunction(name: "honedMarblePlinth") != nil
+    }()
 }
 
 // MARK: - Ambient Cedar-Rest Halo Countdown Badge (36h–48h Shoe-Tree & Wool Recovery Window)

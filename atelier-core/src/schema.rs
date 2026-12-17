@@ -62,6 +62,7 @@ impl GarmentCategory {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
 pub enum GarmentStatus {
     Owned,
+    Commissioned,
     InTransit,
     Watchlist,
     Archived,
@@ -70,6 +71,9 @@ pub enum GarmentStatus {
 impl GarmentStatus {
     pub fn from_v1_label(label: &str) -> Self {
         match label.trim().to_ascii_lowercase().as_str() {
+            "commissioned" | "mto" | "bespoke" | "in production" | "made to order" => {
+                Self::Commissioned
+            }
             "in transit" | "intransit" | "shipping" => Self::InTransit,
             "watchlist" | "wishlist" => Self::Watchlist,
             "archived" | "retired" | "sold" => Self::Archived,
@@ -80,6 +84,7 @@ impl GarmentStatus {
     pub fn display_label(&self) -> &'static str {
         match self {
             Self::Owned => "Owned",
+            Self::Commissioned => "Commissioned",
             Self::InTransit => "In Transit",
             Self::Watchlist => "Watchlist",
             Self::Archived => "Archived",
@@ -610,3 +615,130 @@ pub struct DossierExportResult {
     pub item_count: u32,
     pub compile_duration_ms: u64,
 }
+
+// ============================================================================
+// Wardrobe Atelier v3.0 — Spatial Dossiers, Makers/Mills, Waypoints & Work Orders
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct GeoCoordinate {
+    pub lat: f64,
+    pub lon: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct ShipmentWaypoint {
+    pub city: String,
+    pub country_code: String,
+    pub coord: GeoCoordinate,
+    pub hub_code: Option<String>,
+    pub status_note: String,
+    pub customs_cleared: bool,
+    pub timestamp_label: String,
+    pub is_completed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
+pub enum DetailPinMarginSide {
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
+pub enum DetailPinKind {
+    Craft,
+    Alteration,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct SpatialDetailPin {
+    pub id: String,
+    pub u: f32,
+    pub v: f32,
+    pub z: f32,
+    pub margin_side: DetailPinMarginSide,
+    pub kind: DetailPinKind,
+    pub title: String,
+    pub note: String,
+    pub alteration_cost_minor: Option<i64>,
+    pub macro_asset_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct GarmentMeasurements {
+    pub chest_mm: Option<f32>,
+    pub shoulder_mm: Option<f32>,
+    pub sleeve_mm: Option<f32>,
+    pub length_mm: Option<f32>,
+    pub waist_mm: Option<f32>,
+    pub rise_mm: Option<f32>,
+    pub thigh_mm: Option<f32>,
+    pub inseam_mm: Option<f32>,
+    pub hem_mm: Option<f32>,
+    pub foot_length_mm: Option<f32>,
+    pub ball_girth_mm: Option<f32>,
+    pub instep_girth_mm: Option<f32>,
+    pub heel_width_mm: Option<f32>,
+    pub reference_last_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct MakerRecord {
+    pub id: String,
+    pub name: String,
+    pub workshop_city: String,
+    pub country: String,
+    pub founded_year: Option<u32>,
+    pub coord: GeoCoordinate,
+    pub specialty: String,
+    pub heritage_story: String,
+    pub signature_lasts: Vec<String>,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct MaterialMillRecord {
+    pub id: String,
+    pub name: String,
+    pub region: String,
+    pub country: String,
+    pub founded_year: Option<u32>,
+    pub coord: GeoCoordinate,
+    pub material_specialty: String,
+    pub weight_spec: Option<String>,
+    pub heritage_note: String,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct ItemSpatialDossier {
+    pub item_id: String,
+    pub maker_id: Option<String>,
+    pub mill_id: Option<String>,
+    pub measurements: Option<GarmentMeasurements>,
+    pub detail_pins: Vec<SpatialDetailPin>,
+    pub waypoints: Vec<ShipmentWaypoint>,
+    pub commission_stage: Option<String>,
+    pub target_dispatch_label: Option<String>,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct WorkshopGazetteerEntry {
+    pub key: String,
+    pub display_name: String,
+    pub city: String,
+    pub country: String,
+    pub coord: GeoCoordinate,
+    pub role: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct WorkOrderExportResult {
+    pub output_pdf_path: String,
+    pub pdf_blake3_hash: String,
+    pub item_id: String,
+    pub pin_count: u32,
+    pub compile_duration_ms: u64,
+}
+

@@ -56,37 +56,64 @@ public struct WardrobeAtelierApp: App {
             }
 
             CommandMenu("Atelier") {
-                Button("Find in Closet…") {
+                Button("Search Wardrobe, Houses & Mills…") {
+                    store.focusClosetSearch()
+                }
+                .keyboardShortcut("k", modifiers: [.command])
+
+                Button("Find in Wardrobe…") {
                     store.focusClosetSearch()
                 }
                 .keyboardShortcut("f", modifiers: [.command])
 
+                Button(store.isDiscreetMode ? "Show Valuations & Prices" : "Discreet Mode (Mask Valuations)") {
+                    store.isDiscreetMode.toggle()
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+
                 Divider()
 
-                Button("Overview & Closet") {
+                Button("Wardrobe") {
+                    store.closeInspectionDrawer()
                     store.activeSection = .closet
                 }
                 .keyboardShortcut("1", modifiers: [.command])
 
-                Button("Incoming Shipments") {
+                Button("Journeys & Dispatches") {
+                    store.closeInspectionDrawer()
                     store.activeSection = .shipments
                 }
                 .keyboardShortcut("2", modifiers: [.command])
 
-                Button("Analytics & Style Constellation") {
-                    store.activeSection = .analytics
+                Button("Fit & Tailor") {
+                    store.closeInspectionDrawer()
+                    store.activeSection = .sizing
                 }
                 .keyboardShortcut("3", modifiers: [.command])
 
-                Button("Spatial Lookbook Studio") {
-                    store.activeSection = .lookbook
+                Button("Houses, Mills & Archive") {
+                    store.closeInspectionDrawer()
+                    store.activeSection = .analytics
                 }
                 .keyboardShortcut("4", modifiers: [.command])
 
-                Button("Anatomical Sizing & Heritage Lasts") {
-                    store.activeSection = .sizing
+                Button("Ensemble Cutting Table") {
+                    store.closeInspectionDrawer()
+                    store.activeSection = .lookbook
                 }
                 .keyboardShortcut("5", modifiers: [.command])
+
+                Divider()
+
+                Button("Previous Dossier Chapter") {
+                    store.stepDossierChapter(-1)
+                }
+                .keyboardShortcut(.leftArrow, modifiers: [])
+
+                Button("Next Dossier Chapter") {
+                    store.stepDossierChapter(1)
+                }
+                .keyboardShortcut(.rightArrow, modifiers: [])
 
                 Divider()
 
@@ -99,7 +126,7 @@ public struct WardrobeAtelierApp: App {
                     TearOffPanelController.shared.toggleOpticalLoupe(store: store)
                 }
 
-                Button("Toggle Closet Time Scrubber") {
+                Button("Toggle Archive Time Scrubber") {
                     store.setTimeScrubber(enabled: !store.isTimeScrubbing)
                 }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
@@ -111,7 +138,7 @@ public struct WardrobeAtelierApp: App {
 
                 Divider()
 
-                Button("Close Drawer or Active Sheet") {
+                Button("Close Dossier or Active Sheet") {
                     store.handleEscapeCommand()
                 }
                 .keyboardShortcut(.escape, modifiers: [])

@@ -163,8 +163,8 @@ if [[ -d "$REPO_ROOT/build" ]]; then
   rm -f "$DMG_ARCH_MANIFEST"
 fi
 
-DMG_OUT="$RELEASE_DIR/Wardrobe-Atelier-v2-macOS.dmg"
-ZIP_OUT="$RELEASE_DIR/Wardrobe-Atelier-v2-macOS.app.zip"
+DMG_OUT="$RELEASE_DIR/Wardrobe-Atelier-v3-macOS.dmg"
+ZIP_OUT="$RELEASE_DIR/Wardrobe-Atelier-v3-macOS.app.zip"
 
 WORK_TMP="$(mktemp -d)"
 cleanup() {
@@ -211,7 +211,7 @@ else
   thin_app_bundle_arch "$UNIV_STAGE/Wardrobe Atelier.app" "$INTEL_STAGE/Wardrobe Atelier.app" "x86_64"
   print_bundle_breakdown "$INTEL_STAGE/Wardrobe Atelier.app"
   ln -s /Applications "$INTEL_STAGE/Applications"
-  create_ulmo_dmg "$INTEL_STAGE" "$RELEASE_DIR/Wardrobe-Atelier-v2-macOS-Intel.dmg"
+  create_ulmo_dmg "$INTEL_STAGE" "$RELEASE_DIR/Wardrobe-Atelier-v3-macOS-Intel.dmg"
 fi
 
 echo "==> Computing SHA-256 checksums..."

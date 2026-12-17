@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Wardrobe Atelier v2.0 — Rust -> UniFFI Swift -> macOS Static XCFramework Builder
+# Wardrobe Atelier v3.0 — Rust -> UniFFI Swift -> macOS Static XCFramework Builder
 # Usage:
 #   ./scripts/build-xcframework.sh                 # Default: --arch arm64 (fast Apple Silicon)
 #   ./scripts/build-xcframework.sh --arch arm64    # Apple Silicon only (aarch64-apple-darwin)
@@ -42,7 +42,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-export MACOSX_DEPLOYMENT_TARGET="14.0"
+export MACOSX_DEPLOYMENT_TARGET="15.0"
 
 ensure_rust_target() {
   local triple="$1"

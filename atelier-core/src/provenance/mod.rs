@@ -39,6 +39,16 @@ pub fn compile_insurance_dossier(
     )
 }
 
+/// Compiles a 1-page Tailor & Cobbler Work-Order Ticket PDF in-memory via embedded Typst 0.15.1.
+pub fn compile_tailor_work_order(
+    item: &ItemRecord,
+    dossier: Option<&ItemSpatialDossier>,
+    output_pdf_path: &Path,
+    owner_display_name: &str,
+) -> Result<WorkOrderExportResult, AtelierError> {
+    typst_dossier::compile_tailor_work_order(item, dossier, output_pdf_path, owner_display_name)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::AtelierVaultEngine;

@@ -413,6 +413,58 @@ async fn migrate_json_internal(
         });
     }
 
+    // Native v2.0 / v3.0 `.atelier` structured JSON backup envelope fast-path
+    if trimmed.starts_with('{') {
+        #[derive(Deserialize)]
+        struct NativeVaultBackupEnvelope {
+            schema_version: String,
+            #[serde(default)]
+            items: Vec<ItemRecord>,
+            #[serde(default)]
+            events: Vec<WardrobeEventRecord>,
+            #[serde(default)]
+            sizes: Vec<SizingProfile>,
+            #[serde(default)]
+            outfits: Vec<SpatialOutfit>,
+            #[serde(default)]
+            makers: Vec<MakerRecord>,
+            #[serde(default)]
+            mills: Vec<MaterialMillRecord>,
+            #[serde(default)]
+            dossiers: Vec<ItemSpatialDossier>,
+            #[serde(default)]
+            custom_lasts: Vec<LastGeometrySpec>,
+        }
+
+        if let Ok(native) = serde_json::from_str::<NativeVaultBackupEnvelope>(trimmed) {
+            if native.schema_version.starts_with("2.") || native.schema_version.starts_with("3.") {
+                let items_migrated = native.items.len() as u32;
+                let sizes_migrated = native.sizes.len() as u32;
+                let outfits_migrated = native.outfits.len() as u32;
+                store
+                    .bulk_upsert(native.items, native.events, native.sizes, native.outfits)
+                    .await?;
+                store
+                    .bulk_upsert_v3_entities(
+                        native.makers,
+                        native.mills,
+                        native.dossiers,
+                        native.custom_lasts,
+                    )
+                    .await?;
+                store.ensure_heritage_directory_seeded().await?;
+                return Ok(MigrationReport {
+                    migrated: true,
+                    backup_path,
+                    items_migrated,
+                    sizes_migrated,
+                    outfits_migrated,
+                    blobs_extracted: 0,
+                });
+            }
+        }
+    }
+
     let envelope = parse_v1_envelope(trimmed)?;
     let anchor_ms = envelope
         .updated_at
@@ -516,6 +568,7 @@ async fn migrate_json_internal(
             migrated_outfits,
         )
         .await?;
+    store.ensure_heritage_directory_seeded().await?;
 
     // Strict post-commit count & ID parity verification against the live store.
     let stored_items = store.list_items().await?;
@@ -1698,6 +1751,7 @@ fn convert_v1_item(
         || financials.retail_price_minor.is_some()
         || !order_ref.is_empty()
         || status == GarmentStatus::Owned
+        || status == GarmentStatus::Commissioned
         || status == GarmentStatus::InTransit
     {
         let payload = serde_json::json!({

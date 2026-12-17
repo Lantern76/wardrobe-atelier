@@ -1,4 +1,5 @@
 pub mod analytics;
+pub mod gazetteer;
 pub mod migrate_v1;
 pub mod provenance;
 pub mod schema;
@@ -30,10 +31,16 @@ pub fn infer_material_from_description(
     let oklch = OklchColor::from_hex(&hex);
     let combined = format!("{color_name} {description}");
     let (fabric_type, sheen, roughness) = FabricType::infer_from_text(&combined, category);
+    let mut secondary = oklch.clone();
+    secondary.l = (secondary.l * 0.78).clamp(0.12, 0.94);
+    secondary.c = (secondary.c * 0.85).clamp(0.0, 0.37);
+    let mut highlight = oklch.clone();
+    highlight.l = (highlight.l + 0.14).clamp(0.18, 0.96);
+    highlight.c = (highlight.c * 0.65).clamp(0.0, 0.37);
     MaterialProfile {
         color_name,
         oklch_primary: oklch.clone(),
-        oklch_palette: vec![oklch],
+        oklch_palette: vec![oklch, secondary, highlight],
         fabric_type,
         sheen,
         roughness,
@@ -284,7 +291,18 @@ impl AtelierVaultEngine {
     }
 
     pub fn list_heritage_lasts(&self) -> Vec<LastGeometrySpec> {
-        sizing_graph::builtin_heritage_lasts()
+        let custom = self
+            .runtime
+            .block_on(self.store.list_custom_lasts())
+            .unwrap_or_default();
+        sizing_graph::merge_heritage_lasts(&custom)
+    }
+
+    pub fn upsert_custom_heritage_last(
+        &self,
+        spec: LastGeometrySpec,
+    ) -> Result<LastGeometrySpec, AtelierError> {
+        self.runtime.block_on(self.store.upsert_custom_last(spec))
     }
 
     pub fn predict_last_fit(
@@ -295,12 +313,108 @@ impl AtelierVaultEngine {
         foot_length_mm: Option<f32>,
         ball_girth_mm: Option<f32>,
     ) -> Result<LastFitPrediction, AtelierError> {
-        sizing_graph::predict_cross_brand_last_fit(
+        let custom = self
+            .runtime
+            .block_on(self.store.list_custom_lasts())
+            .unwrap_or_default();
+        sizing_graph::predict_cross_brand_last_fit_with_custom(
+            &custom,
             &benchmark_last_id,
             &benchmark_size_label,
             &target_last_id,
             foot_length_mm,
             ball_girth_mm,
+        )
+    }
+
+    pub fn list_makers(&self) -> Result<Vec<MakerRecord>, AtelierError> {
+        self.runtime.block_on(self.store.list_makers())
+    }
+
+    pub fn upsert_maker(&self, maker: MakerRecord) -> Result<MakerRecord, AtelierError> {
+        self.runtime.block_on(self.store.upsert_maker(maker))
+    }
+
+    pub fn delete_maker(&self, maker_id: String) -> Result<bool, AtelierError> {
+        self.runtime.block_on(self.store.delete_maker(&maker_id))
+    }
+
+    pub fn list_material_mills(&self) -> Result<Vec<MaterialMillRecord>, AtelierError> {
+        self.runtime.block_on(self.store.list_mills())
+    }
+
+    pub fn upsert_material_mill(
+        &self,
+        mill: MaterialMillRecord,
+    ) -> Result<MaterialMillRecord, AtelierError> {
+        self.runtime.block_on(self.store.upsert_mill(mill))
+    }
+
+    pub fn delete_material_mill(&self, mill_id: String) -> Result<bool, AtelierError> {
+        self.runtime.block_on(self.store.delete_mill(&mill_id))
+    }
+
+    pub fn list_item_dossiers(&self) -> Result<Vec<ItemSpatialDossier>, AtelierError> {
+        self.runtime.block_on(self.store.list_dossiers())
+    }
+
+    pub fn get_item_dossier(
+        &self,
+        item_id: String,
+    ) -> Result<Option<ItemSpatialDossier>, AtelierError> {
+        self.runtime.block_on(self.store.get_dossier(&item_id))
+    }
+
+    pub fn upsert_item_dossier(
+        &self,
+        dossier: ItemSpatialDossier,
+    ) -> Result<ItemSpatialDossier, AtelierError> {
+        self.runtime.block_on(self.store.upsert_dossier(dossier))
+    }
+
+    pub fn lookup_workshop_gazetteer(&self, query: String) -> Vec<WorkshopGazetteerEntry> {
+        gazetteer::lookup_gazetteer(&query)
+    }
+
+    pub fn resolve_item_route(
+        &self,
+        item_id: String,
+        destination_city: String,
+        destination_lat: f64,
+        destination_lon: f64,
+        supply_chain_mode: bool,
+    ) -> Result<Vec<ShipmentWaypoint>, AtelierError> {
+        let item = self.runtime.block_on(self.store.get_item(&item_id))?;
+        let dossier = self.runtime.block_on(self.store.get_dossier(&item_id))?;
+        let makers = self.runtime.block_on(self.store.list_makers())?;
+        let mills = self.runtime.block_on(self.store.list_mills())?;
+        Ok(gazetteer::resolve_item_route_waypoints(
+            &item,
+            dossier.as_ref(),
+            &makers,
+            &mills,
+            &destination_city,
+            GeoCoordinate {
+                lat: destination_lat,
+                lon: destination_lon,
+            },
+            supply_chain_mode,
+        ))
+    }
+
+    pub fn export_tailor_work_order(
+        &self,
+        item_id: String,
+        output_pdf_path: String,
+        owner_display_name: String,
+    ) -> Result<WorkOrderExportResult, AtelierError> {
+        let item = self.runtime.block_on(self.store.get_item(&item_id))?;
+        let dossier = self.runtime.block_on(self.store.get_dossier(&item_id))?;
+        provenance::compile_tailor_work_order(
+            &item,
+            dossier.as_ref(),
+            &PathBuf::from(output_pdf_path),
+            &owner_display_name,
         )
     }
 

@@ -1,4 +1,4 @@
-name: Wardrobe Atelier v2.0 — macOS Release & Guardrails
+name: Wardrobe Atelier v3.0 — macOS Release & Guardrails
 
 on:
   workflow_dispatch:
@@ -6,19 +6,22 @@ on:
     branches:
       - main
       - v2-native
+      - v3-native
     tags:
       - 'v2*'
+      - 'v3*'
   pull_request:
     branches:
       - main
       - v2-native
+      - v3-native
 
 permissions:
   contents: write
   actions: read
 
 env:
-  MACOSX_DEPLOYMENT_TARGET: "14.0"
+  MACOSX_DEPLOYMENT_TARGET: "15.0"
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -40,7 +43,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: slice-out
-          key: atelier-core-slice-v3-${{ matrix.target }}-${{ hashFiles('atelier-core/Cargo.toml', 'atelier-core/Cargo.lock', 'atelier-core/src/**', 'atelier-core/tests/**', 'atelier-core/uniffi.toml', 'atelier-core/uniffi-bindgen/**') }}
+          key: atelier-core-slice-v3-15-${{ matrix.target }}-${{ hashFiles('atelier-core/Cargo.toml', 'atelier-core/Cargo.lock', 'atelier-core/src/**', 'atelier-core/tests/**', 'atelier-core/uniffi.toml', 'atelier-core/uniffi-bindgen/**', 'AtelierApp/Resources/Typst/**') }}
 
       - name: Set up Rust stable toolchain (${{ matrix.target }})
         if: steps.prebuilt-slice.outputs.cache-hit != 'true'
@@ -179,7 +182,7 @@ jobs:
             ONLY_ACTIVE_ARCH=NO \
             test
 
-      - name: Package Wardrobe-Atelier-v2-macOS.dmg & SHA-256 checksums
+      - name: Package Wardrobe-Atelier-v3-macOS.dmg & SHA-256 checksums
         run: ./scripts/package-dmg.sh
 
       - name: Enforce Release Guardrails (<= 50 MB Hard DMG Gate & Zero Bundled Model Weights)
@@ -199,7 +202,7 @@ jobs:
           fi
 
           {
-            echo "### Wardrobe Atelier v2.0 — Release Gate Summary"
+            echo "### Wardrobe Atelier v3.0 — Release Gate Summary"
             echo ""
             echo "| DMG Artifact | Size | Architectures | Budget / Gate | Status |"
             echo "| :--- | :--- | :--- | :--- | :--- |"
@@ -214,7 +217,7 @@ jobs:
               if [[ -z "$dmg_archs" ]]; then
                 if [[ "$dmg_name" == *"-Intel.dmg" || "$dmg_name" == *"-x86_64.dmg" ]]; then
                   dmg_archs="x86_64"
-                elif [[ "$dmg_name" == *"-arm64.dmg" || ( ${#DMG_LIST[@]} -gt 1 && "$dmg_name" == "Wardrobe-Atelier-v2-macOS.dmg" ) ]]; then
+                elif [[ "$dmg_name" == *"-arm64.dmg" || ( ${#DMG_LIST[@]} -gt 1 && "$dmg_name" == "Wardrobe-Atelier-v3-macOS.dmg" ) ]]; then
                   dmg_archs="arm64"
                 else
                   dmg_archs="$APP_ARCHS"
@@ -236,26 +239,26 @@ jobs:
             echo "| Telemetry / Crash SDKs | **0 packages / imports** | **0 allowed** | PASS |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Wardrobe Atelier v2.0 macOS release artifacts
+      - name: Upload Wardrobe Atelier v3.0 macOS release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Wardrobe-Atelier-v2-macOS
+          name: Wardrobe-Atelier-v3-macOS
           path: release-assets/*
           retention-days: 90
 
-      - name: Publish to GitHub Releases (on version tags v2*)
-        if: startsWith(github.ref, 'refs/tags/v2')
+      - name: Publish to GitHub Releases (on version tags v2* / v3*)
+        if: startsWith(github.ref, 'refs/tags/v2') || startsWith(github.ref, 'refs/tags/v3')
         uses: softprops/action-gh-release@v2
         with:
           files: release-assets/*
           generate_release_notes: true
           body: |
-            ## Wardrobe Atelier v2.0 for macOS (Native SwiftUI + Metal 3 + Rust LanceDB Core)
+            ## Wardrobe Atelier v3.0 for macOS (Honed Marble & Champagne Gold Spatial Archive)
 
             ### Installation
-            1. Download **`Wardrobe-Atelier-v2-macOS.dmg`** below (Universal binary for Apple Silicon & Intel Macs running macOS 14 Sonoma or newer).
+            1. Download **`Wardrobe-Atelier-v3-macOS.dmg`** below (Universal binary for Apple Silicon & Intel Macs running macOS 15 Sequoia or newer, with native Liquid Glass on macOS 26 Tahoe).
             2. Open the `.dmg` and drag **Wardrobe Atelier** into your **Applications** folder.
-            3. Existing Wardrobe Atelier v1.0 vaults in `~/Library/Application Support/com.wardrobeatelier.app/wardrobe.json` are automatically backed up (`wardrobe.v1.backup.<timestamp>.json`) and migrated losslessly on first launch.
+            3. Existing Wardrobe Atelier v1.0 and v2.0 vaults in `~/Library/Application Support/com.wardrobeatelier.app/` are automatically snapshotted via APFS CoW and upgraded losslessly on first launch.
 
             ### First-Launch Note (Ad-Hoc Signed Free Distribution)
             Because Wardrobe Atelier is distributed directly for free outside the Mac App Store without a paid Apple Developer ID notarization certificate:

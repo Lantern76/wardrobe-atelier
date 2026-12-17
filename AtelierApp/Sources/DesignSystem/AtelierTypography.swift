@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import CoreText
 
-// MARK: - Offline Variable Editorial Font Triad
+// MARK: - Offline Variable Editorial Font Triad (Newsreader + Plus Jakarta Sans + JetBrains Mono)
 
 public enum AtelierFontRegistry {
     private static let registerOnce: Void = {
@@ -47,28 +47,41 @@ public enum AtelierFontRegistry {
 }
 
 public enum AtelierTypography {
-    // MARK: Display Serif (Newsreader / New York fallback)
+    // MARK: Display Serif (Newsreader Light/Regular Optical Display & Italic Monograph)
 
-    public static func serif(size: CGFloat, weight: Font.Weight = .semibold, relativeTo textStyle: Font.TextStyle = .title2) -> Font {
+    public static func serif(size: CGFloat, weight: Font.Weight = .regular, relativeTo textStyle: Font.TextStyle = .title2) -> Font {
         if let name = AtelierFontRegistry.resolvedDisplaySerifName {
             return Font.custom(name, size: size, relativeTo: textStyle).weight(weight)
         }
         return Font.system(size: size, weight: weight, design: .serif)
     }
 
+    public static func serifItalic(size: CGFloat, weight: Font.Weight = .regular, relativeTo textStyle: Font.TextStyle = .body) -> Font {
+        serif(size: size, weight: weight, relativeTo: textStyle).italic()
+    }
+
+    /// High-fashion editorial masthead / dossier title (30pt Regular/Light optical serif).
+    public static var folioDisplayTitle: Font {
+        serif(size: 30, weight: .regular, relativeTo: .largeTitle)
+    }
+
     public static var heroTitle: Font {
-        serif(size: 26, weight: .semibold, relativeTo: .largeTitle)
+        serif(size: 26, weight: .regular, relativeTo: .largeTitle)
+    }
+
+    public static var monographTitle: Font {
+        serif(size: 22, weight: .regular, relativeTo: .title)
     }
 
     public static var editorialTitle: Font {
-        serif(size: 20, weight: .semibold, relativeTo: .title2)
+        serif(size: 19, weight: .medium, relativeTo: .title2)
     }
 
     public static var cardTitle: Font {
-        serif(size: 16, weight: .semibold, relativeTo: .headline)
+        serif(size: 15.5, weight: .medium, relativeTo: .headline)
     }
 
-    // MARK: Humanist Grotesque (Plus Jakarta Sans / SF Pro fallback)
+    // MARK: Architectural Humanist Grotesque (Plus Jakarta Sans)
 
     public static func sans(size: CGFloat, weight: Font.Weight = .regular, relativeTo textStyle: Font.TextStyle = .body) -> Font {
         if let name = AtelierFontRegistry.resolvedHumanistSansName {
@@ -77,8 +90,12 @@ public enum AtelierTypography {
         return Font.system(size: size, weight: weight, design: .default)
     }
 
+    public static var architecturalEyebrow: Font {
+        sans(size: 10, weight: .medium, relativeTo: .caption2)
+    }
+
     public static var sectionEyebrow: Font {
-        sans(size: 11, weight: .semibold, relativeTo: .caption2)
+        sans(size: 10.5, weight: .medium, relativeTo: .caption2)
     }
 
     public static var body: Font {
@@ -94,20 +111,20 @@ public enum AtelierTypography {
     }
 
     public static var caption: Font {
-        sans(size: 12, weight: .regular, relativeTo: .caption)
+        sans(size: 11.5, weight: .regular, relativeTo: .caption)
     }
 
     public static var captionMedium: Font {
-        sans(size: 12, weight: .medium, relativeTo: .caption)
+        sans(size: 11.5, weight: .medium, relativeTo: .caption)
     }
 
     public static var microBadge: Font {
-        sans(size: 11, weight: .semibold, relativeTo: .caption2)
+        sans(size: 10.5, weight: .medium, relativeTo: .caption2)
     }
 
-    // MARK: Tabular-Nums Monospace (JetBrains Mono / SF Mono fallback)
+    // MARK: Tabular Archival Monospace (JetBrains Mono — Folio Indices, Coordinates & Calipers)
 
-    public static func mono(size: CGFloat, weight: Font.Weight = .medium, relativeTo textStyle: Font.TextStyle = .callout) -> Font {
+    public static func mono(size: CGFloat, weight: Font.Weight = .regular, relativeTo textStyle: Font.TextStyle = .callout) -> Font {
         if let name = AtelierFontRegistry.resolvedMonoName {
             return Font.custom(name, size: size, relativeTo: textStyle).weight(weight).monospacedDigit()
         }
@@ -115,14 +132,18 @@ public enum AtelierTypography {
     }
 
     public static var kpiMetric: Font {
-        serif(size: 28, weight: .bold, relativeTo: .title).monospacedDigit()
+        serif(size: 26, weight: .regular, relativeTo: .title).monospacedDigit()
     }
 
     public static var ledgerNumber: Font {
-        mono(size: 12.5, weight: .medium, relativeTo: .callout)
+        mono(size: 12, weight: .regular, relativeTo: .callout)
+    }
+
+    public static var folioIndex: Font {
+        mono(size: 10.5, weight: .regular, relativeTo: .caption2)
     }
 
     public static var monoSmall: Font {
-        mono(size: 11, weight: .medium, relativeTo: .caption2)
+        mono(size: 10.5, weight: .regular, relativeTo: .caption2)
     }
 }

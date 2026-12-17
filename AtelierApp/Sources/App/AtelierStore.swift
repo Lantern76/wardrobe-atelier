@@ -34,7 +34,7 @@ public extension GarmentCategory {
         case .trousers: return "rectangle.split.2x1"
         case .footwear: return "shoe.2"
         case .outerwear: return "shield.lefthalf.filled"
-        case .knitwear: return "sparkles"
+        case .knitwear: return "circle.grid.cross"
         case .tailoring: return "briefcase"
         case .accessories: return "watch.analog"
         case .other: return "tag"
@@ -58,12 +58,13 @@ public extension GarmentCategory {
 
 public extension GarmentStatus {
     static let allOrder: [GarmentStatus] = [
-        .owned, .inTransit, .watchlist, .archived
+        .owned, .commissioned, .inTransit, .watchlist, .archived
     ]
 
     var displayLabel: String {
         switch self {
         case .owned: return "Owned"
+        case .commissioned: return "Commissioned"
         case .inTransit: return "In Transit"
         case .watchlist: return "Watchlist"
         case .archived: return "Archived"
@@ -72,16 +73,19 @@ public extension GarmentStatus {
 
     var sortPriority: Int {
         switch self {
-        case .inTransit: return 0
-        case .owned: return 1
-        case .watchlist: return 2
-        case .archived: return 3
+        case .commissioned: return 0
+        case .inTransit: return 1
+        case .owned: return 2
+        case .watchlist: return 3
+        case .archived: return 4
         }
     }
 
     static func fromLooseLabel(_ raw: String) -> GarmentStatus {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if lower == "in transit" || lower == "intransit" || lower == "shipping" {
+        if lower == "commissioned" || lower == "mto" || lower == "made to order" || lower == "bespoke" {
+            return .commissioned
+        } else if lower == "in transit" || lower == "intransit" || lower == "shipping" {
             return .inTransit
         } else if lower == "watchlist" || lower == "wishlist" {
             return .watchlist
@@ -453,15 +457,30 @@ public enum AtelierSection: String, CaseIterable, Identifiable, Sendable {
     /// Backwards-compatible alias for callers referencing `.sizingAndOutfits`.
     public static var sizingAndOutfits: AtelierSection { .sizing }
 
+    /// Primary 4-stop top-center floating command pill destinations (`Wardrobe · Journeys · Fit & Tailor · Archive`).
+    public static let commandPillSections: [AtelierSection] = [
+        .closet, .shipments, .sizing, .analytics
+    ]
+
     public var id: String { rawValue }
+
+    public var pillTitle: String {
+        switch self {
+        case .closet: return "Wardrobe"
+        case .shipments: return "Journeys"
+        case .sizing: return "Fit & Tailor"
+        case .analytics: return "Archive"
+        case .lookbook: return "Cutting Table"
+        }
+    }
 
     public var title: String {
         switch self {
-        case .closet: return "Overview & Closet"
-        case .shipments: return "Shipments"
-        case .analytics: return "Analytics"
-        case .lookbook: return "Lookbook Studio"
-        case .sizing: return "Sizing & Lasts"
+        case .closet: return "Wardrobe"
+        case .shipments: return "Journeys & Dispatches"
+        case .analytics: return "Houses, Mills & Archive"
+        case .lookbook: return "Ensemble Cutting Table"
+        case .sizing: return "Fit & Tailor"
         }
     }
 
@@ -469,19 +488,42 @@ public enum AtelierSection: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .closet: return "⌘1"
         case .shipments: return "⌘2"
-        case .analytics: return "⌘3"
-        case .lookbook: return "⌘4"
-        case .sizing: return "⌘5"
+        case .sizing: return "⌘3"
+        case .analytics: return "⌘4"
+        case .lookbook: return "⌘5"
         }
     }
 
     public var sfSymbol: String {
         switch self {
         case .closet: return "square.grid.2x2"
-        case .shipments: return "shippingbox"
-        case .analytics: return "chart.pie"
-        case .lookbook: return "rectangle.3.group.bubble"
+        case .shipments: return "globe.europe.africa"
+        case .analytics: return "building.columns"
+        case .lookbook: return "rectangle.3.group"
         case .sizing: return "ruler"
+        }
+    }
+}
+
+public enum WardrobeSubMode: String, CaseIterable, Identifiable, Sendable {
+    case pieces = "Pieces"
+    case ensembles = "Ensembles"
+
+    public var id: String { rawValue }
+}
+
+public enum SpatialDossierChapter: Int, CaseIterable, Identifiable, Sendable {
+    case folio = 0
+    case craftAndFit = 1
+    case houseAndCloth = 2
+
+    public var id: Int { rawValue }
+
+    public var romanTitle: String {
+        switch self {
+        case .folio: return "I · Folio"
+        case .craftAndFit: return "II · Craft & Fit"
+        case .houseAndCloth: return "III · House & Cloth"
         }
     }
 }
@@ -522,12 +564,12 @@ public enum ClosetSortOption: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         switch self {
-        case .status: return "Sort: Status"
-        case .name: return "Sort: Name (A–Z)"
-        case .brand: return "Sort: Brand"
-        case .mostWorn: return "Sort: Most Worn"
-        case .priceHighToLow: return "Sort: Price (High–Low)"
-        case .lowestCpw: return "Sort: Best CPW"
+        case .status: return "Folio Order"
+        case .name: return "Piece (A–Z)"
+        case .brand: return "House (A–Z)"
+        case .mostWorn: return "Most Worn"
+        case .priceHighToLow: return "Acquisition Value"
+        case .lowestCpw: return "Lowest Cost / Wear"
         }
     }
 }
@@ -578,13 +620,17 @@ public final class AtelierStore: ObservableObject {
     @Published public private(set) var items: [ItemRecord] = []
     @Published public private(set) var sizes: [SizingProfile] = []
     @Published public private(set) var outfits: [SpatialOutfit] = []
+    @Published public private(set) var makers: [MakerRecord] = []
+    @Published public private(set) var materialMills: [MaterialMillRecord] = []
+    @Published public private(set) var itemDossiers: [String: ItemSpatialDossier] = [:]
     @Published public private(set) var analyticsSnapshot: WardrobeAnalyticsSnapshot?
     @Published public private(set) var heritageLasts: [LastGeometrySpec] = []
     @Published public private(set) var startupErrorMessage: String?
 
     // Workspace & Filter State
     @Published public var activeSection: AtelierSection = .closet
-    @Published public var layoutMode: ClosetLayoutMode = .editorialMasonry
+    @Published public var wardrobeSubMode: WardrobeSubMode = .pieces
+    @Published public var layoutMode: ClosetLayoutMode = .galleryGrid
     @Published public var sortOption: ClosetSortOption = .status
     @Published public var selectedCategory: GarmentCategory? = nil
     @Published public var selectedStatus: GarmentStatus? = nil
@@ -598,8 +644,10 @@ public final class AtelierStore: ObservableObject {
     @Published public var scrubTimestampMs: Int64 = AtelierStore.currentTimestampMs()
     @Published public private(set) var scrubbedItems: [ItemRecord] = []
 
-    // Modal, Inspection Drawer & Appearance State
+    // Spatial Dossier, Unified Search, Discreet Mode & Modal State
     @Published public var inspectedItemId: String? = nil
+    @Published public var activeDossierChapter: SpatialDossierChapter = .folio
+    @Published public var isUnifiedSearchPresented: Bool = false
     @Published public var activeEditorMode: GarmentEditorMode? = nil
     @Published public var isVaultSheetPresented: Bool = false
     @Published public var activeToast: AtelierToast? = nil
@@ -626,8 +674,24 @@ public final class AtelierStore: ObservableObject {
         }
     }
 
+    @Published public var isDiscreetMode: Bool {
+        didSet {
+            UserDefaults.standard.set(isDiscreetMode, forKey: Self.discreetModeDefaultsKey)
+        }
+    }
+
+    @Published public var destinationCityLabel: String {
+        didSet {
+            UserDefaults.standard.set(destinationCityLabel, forKey: Self.destinationCityDefaultsKey)
+        }
+    }
+
+    @Published public var destinationCoord: GeoCoordinate = GeoCoordinate(lat: 29.9511, lon: -90.0715)
+
     private var toastDismissTask: Task<Void, Never>?
     private static let appearanceDefaultsKey = "com.wardrobeatelier.appearanceMode"
+    private static let discreetModeDefaultsKey = "com.wardrobeatelier.isDiscreetMode"
+    private static let destinationCityDefaultsKey = "com.wardrobeatelier.destinationCityLabel"
     private static let firstLaunchSeededKey = "com.wardrobeatelier.v2FirstLaunchSeeded"
 
     public init(customAppSupportDirectory: URL? = nil) {
@@ -643,17 +707,18 @@ public final class AtelierStore: ObservableObject {
         self.vaultRootURL = vaultDir
         self.legacyV1JsonURL = legacyJson
 
-        if let storedRaw = UserDefaults.standard.string(forKey: Self.appearanceDefaultsKey),
-           let mode = AtelierAppearanceMode(rawValue: storedRaw) {
-            self.appearanceMode = mode
+        if let storedRaw = UserDefaults.standard.string(forKey: Self.appearanceDefaultsKey) {
+            self.appearanceMode = AtelierAppearanceMode.fromPersistedRawValue(storedRaw)
         } else {
             self.appearanceMode = .system
         }
+        self.isDiscreetMode = UserDefaults.standard.bool(forKey: Self.discreetModeDefaultsKey)
+        self.destinationCityLabel = UserDefaults.standard.string(forKey: Self.destinationCityDefaultsKey) ?? "New Orleans, LA"
 
         bootstrapVault()
     }
 
-    // MARK: - Vault Bootstrap & Automatic v1.0 -> v2.0 Migration
+    // MARK: - Vault Bootstrap & Automatic v1.0 / v2.0 -> v3.0 Migration
 
     private func bootstrapVault() {
         do {
@@ -678,7 +743,6 @@ public final class AtelierStore: ObservableObject {
             if currentItems.isEmpty && !migratedFromV1 && !alreadySeededOnce {
                 let seededCount = (try? openedEngine.seedDemoClosetIfEmpty()) ?? 0
                 if seededCount == 0 {
-                    // Fallback seed if core demo seeder returned 0
                     seedBuiltinSampleRecords(using: openedEngine)
                 }
                 UserDefaults.standard.set(true, forKey: Self.firstLaunchSeededKey)
@@ -701,6 +765,15 @@ public final class AtelierStore: ObservableObject {
             self.items = try engine.listItems()
             self.sizes = try engine.listSizes()
             self.outfits = try engine.listOutfits()
+            self.makers = ((try? engine.listMakers()) ?? []).sorted {
+                $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+            self.materialMills = ((try? engine.listMaterialMills()) ?? []).sorted {
+                $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+            let loadedDossiers = (try? engine.listItemDossiers()) ?? []
+            self.itemDossiers = Dictionary(uniqueKeysWithValues: loadedDossiers.map { ($0.itemId, $0) })
+            self.heritageLasts = engine.listHeritageLasts()
             self.analyticsSnapshot = try? engine.computeAnalytics(asOfTimestampMs: nil)
             self.syncStatus = engine.getSyncStatus()
             if isTimeScrubbing {
@@ -717,7 +790,21 @@ public final class AtelierStore: ObservableObject {
         }
     }
 
-    // MARK: - Computed Wardrobe Views & Filters
+    // MARK: - Computed Wardrobe Views, Counts & Discreet Mode Formatting
+
+    public func formatMoney(_ minor: Int64?, currency: CurrencyCode) -> String {
+        guard let minor = minor else { return "—" }
+        if isDiscreetMode {
+            return "••••"
+        }
+        return currency.formatMinor(minor)
+    }
+
+    public func maskMoneyString(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "—" else { return raw }
+        return isDiscreetMode ? "••••" : raw
+    }
 
     public var displayedItemsSource: [ItemRecord] {
         isTimeScrubbing ? scrubbedItems : items
@@ -731,7 +818,6 @@ public final class AtelierStore: ObservableObject {
     public var filteredClosetItems: [ItemRecord] {
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        // Semantic Vibe Search Mode: preserves LanceDB 768-D vector cosine similarity rank order
         if isSemanticSearchMode && !trimmedQuery.isEmpty {
             let source = semanticSearchResults
             return source.filter { item in
@@ -750,6 +836,8 @@ public final class AtelierStore: ObservableObject {
                 if let season = selectedSeason, item.season != season { return false }
                 if favoritesOnly && !item.favorite { return false }
                 if !trimmedQuery.isEmpty {
+                    let makerInfo = maker(for: item)
+                    let millInfo = mill(for: item)
                     let haystack = [
                         item.name,
                         item.brand,
@@ -761,7 +849,11 @@ public final class AtelierStore: ObservableObject {
                         item.shipment.orderRef,
                         item.shipment.tracking,
                         item.shipment.carrier,
-                        item.notes
+                        item.notes,
+                        makerInfo?.workshopCity ?? "",
+                        makerInfo?.country ?? "",
+                        millInfo?.name ?? "",
+                        millInfo?.region ?? ""
                     ]
                     .joined(separator: " ")
                     .lowercased()
@@ -822,6 +914,19 @@ public final class AtelierStore: ObservableObject {
 
     public var inTransitItemsCount: Int {
         items.filter { $0.status == .inTransit }.count
+    }
+
+    public var commissionedItemsCount: Int {
+        items.filter { $0.status == .commissioned }.count
+    }
+
+    public var activeDispatchesCount: Int {
+        items.filter { $0.status == .inTransit || $0.status == .commissioned }.count
+    }
+
+    public var cedarRestActiveCount: Int {
+        let now = Self.currentTimestampMs()
+        return displayedItemsSource.filter { ($0.care.cedarRestUntilMs ?? 0) > now }.count
     }
 
     public var ownedItemsCount: Int {
@@ -979,10 +1084,11 @@ public final class AtelierStore: ObservableObject {
         return vaultRootURL.appendingPathComponent(rawPath).path
     }
 
-    // MARK: - Item CRUD, Wear Logging, Care & Provenance Actions
+    // MARK: - Item CRUD, Spatial Dossier Chapters, Wear Logging, Care & Provenance Actions
 
-    public func openInspectionDrawer(for itemId: String) {
+    public func openInspectionDrawer(for itemId: String, chapter: SpatialDossierChapter = .folio) {
         withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+            activeDossierChapter = chapter
             inspectedItemId = itemId
         }
         AtelierHaptics.drawerTransition()
@@ -1959,13 +2065,28 @@ public final class AtelierStore: ObservableObject {
     // MARK: - Keyboard Shortcut, Spotlight & URL Scheme Deep-Link Handlers
 
     public func focusClosetSearch() {
-        activeSection = .closet
+        isUnifiedSearchPresented = true
         searchFocusToken = UUID()
+    }
+
+    public func stepDossierChapter(_ delta: Int) {
+        guard inspectedItemId != nil else { return }
+        let all = SpatialDossierChapter.allCases
+        guard let idx = all.firstIndex(of: activeDossierChapter) else { return }
+        let nextIdx = min(max(idx + delta, 0), all.count - 1)
+        if nextIdx != idx {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                activeDossierChapter = all[nextIdx]
+            }
+            AtelierHaptics.drawerTransition()
+        }
     }
 
     public func handleEscapeCommand() {
         if TearOffPanelController.shared.isOpticalLoupeVisible {
             TearOffPanelController.shared.closeOpticalLoupe()
+        } else if isUnifiedSearchPresented {
+            isUnifiedSearchPresented = false
         } else if activeEditorMode != nil {
             activeEditorMode = nil
         } else if isVaultSheetPresented {
@@ -2024,17 +2145,363 @@ public final class AtelierStore: ObservableObject {
             } else {
                 presentToast("Item \(targetId) not found in local vault")
             }
-        } else if host == "shipments" {
+        } else if host == "shipments" || host == "journeys" {
             activeSection = .shipments
-        } else if host == "analytics" {
+        } else if host == "analytics" || host == "archive" {
             activeSection = .analytics
-        } else if host == "lookbook" || host == "outfits" {
-            activeSection = .lookbook
-        } else if host == "sizing" || host == "lasts" {
-            activeSection = .sizing
-        } else if host == "closet" {
+        } else if host == "outfits" || host == "ensembles" {
             activeSection = .closet
+            wardrobeSubMode = .ensembles
+        } else if host == "lookbook" {
+            activeSection = .lookbook
+        } else if host == "sizing" || host == "lasts" || host == "fit" {
+            activeSection = .sizing
+        } else if host == "closet" || host == "wardrobe" {
+            activeSection = .closet
+            wardrobeSubMode = .pieces
         }
+    }
+
+    // MARK: - Wardrobe Atelier v3.0: Spatial Dossiers, Houses, Material Mills, Routes & Work Orders
+
+    public func maker(for item: ItemRecord) -> MakerRecord? {
+        if let explicitId = itemDossiers[item.id]?.makerId,
+           let matched = makers.first(where: { $0.id == explicitId }) {
+            return matched
+        }
+        let cleanBrand = item.brand.replacingOccurrences(of: "(Sample)", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanBrand.isEmpty else { return nil }
+        if let exact = makers.first(where: { $0.name.caseInsensitiveCompare(cleanBrand) == .orderedSame }) {
+            return exact
+        }
+        return makers.first(where: {
+            cleanBrand.localizedCaseInsensitiveContains($0.name) || $0.name.localizedCaseInsensitiveContains(cleanBrand)
+        })
+    }
+
+    public func mill(for item: ItemRecord) -> MaterialMillRecord? {
+        if let explicitId = itemDossiers[item.id]?.millId,
+           let matched = materialMills.first(where: { $0.id == explicitId }) {
+            return matched
+        }
+        let hay = "\(item.name) \(item.material.colorName) \(item.notes) \(item.material.fiberComposition ?? "")".lowercased()
+        if hay.contains("cordovan") || hay.contains("horween") {
+            return materialMills.first(where: { $0.id == "mill-horween" })
+        } else if hay.contains("donegal") || hay.contains("tweed") || hay.contains("moon") {
+            return materialMills.first(where: { $0.id == "mill-abraham-moon" })
+        } else if hay.contains("suede") || item.material.fabricType == .suede {
+            return materialMills.first(where: { $0.id == "mill-cf-stead" })
+        } else if hay.contains("wax") || item.material.fabricType == .waxedCotton {
+            return materialMills.first(where: { $0.id == "mill-halley-stevensons" })
+        } else if hay.contains("grain") || hay.contains("pebble") || item.material.fabricType == .pebbleGrainCalf {
+            return materialMills.first(where: { $0.id == "mill-annonay" })
+        } else if item.category == .footwear || item.material.fabricType == .boxCalf {
+            return materialMills.first(where: { $0.id == "mill-du-puy" })
+        } else if hay.contains("flannel") || item.material.fabricType == .woolFlannel {
+            return materialMills.first(where: { $0.id == "mill-fox-brothers" })
+        } else if item.material.fabricType == .worstedWool || item.material.fabricType == .cashmereKnit {
+            return materialMills.first(where: { $0.id == "mill-vbc" })
+        }
+        return nil
+    }
+
+    /// Returns the persisted `ItemSpatialDossier` for `itemId`, or synthesizes an editorial starter dossier
+    /// with category-appropriate blueprint construction pins so Chapter II is immediately interactive.
+    public func dossier(for item: ItemRecord) -> ItemSpatialDossier {
+        if let existing = itemDossiers[item.id] {
+            return existing
+        }
+        let defaultPins: [SpatialDetailPin]
+        switch item.category {
+        case .footwear:
+            defaultPins = [
+                SpatialDetailPin(
+                    id: "pin-\(item.id)-welt",
+                    u: 0.34,
+                    v: 0.74,
+                    z: 0.03,
+                    marginSide: .left,
+                    kind: .craft,
+                    title: "Goodyear Welt & Sole Edge",
+                    note: "\(item.material.fabricType.displayLabel) upper · full channel stitched welt",
+                    alterationCostMinor: nil,
+                    macroAssetHash: nil
+                ),
+                SpatialDetailPin(
+                    id: "pin-\(item.id)-toe",
+                    u: 0.71,
+                    v: 0.80,
+                    z: 0.04,
+                    marginSide: .right,
+                    kind: .alteration,
+                    title: "Flush Brass Toe Plates",
+                    note: "Cobbler inspection · sole tip & heel lift tolerance",
+                    alterationCostMinor: nil,
+                    macroAssetHash: nil
+                )
+            ]
+        case .trousers:
+            defaultPins = [
+                SpatialDetailPin(
+                    id: "pin-\(item.id)-waist",
+                    u: 0.36,
+                    v: 0.22,
+                    z: 0.02,
+                    marginSide: .left,
+                    kind: .craft,
+                    title: "Curtained Waistband & Side Adjusters",
+                    note: "\(item.material.fabricType.displayLabel) · split rear waistband allowance",
+                    alterationCostMinor: nil,
+                    macroAssetHash: nil
+                ),
+                SpatialDetailPin(
+                    id: "pin-\(item.id)-hem",
+                    u: 0.66,
+                    v: 0.84,
+                    z: 0.02,
+                    marginSide: .right,
+                    kind: .alteration,
+                    title: "Turn-Up Cuff Finish",
+                    note: "1.75 in turn-up weighted cleanly over shoe vamp",
+                    alterationCostMinor: nil,
+                    macroAssetHash: nil
+                )
+            ]
+        case .tailoring, .outerwear:
+            defaultPins = [
+                SpatialDetailPin(
+                    id: "pin-\(item.id)-lapel",
+                    u: 0.38,
+                    v: 0.30,
+                    z: 0.04,
+                    marginSide: .left,
+                    kind: .craft,
+                    title: "Floating Canvas & Lapel Roll",
+                    note: "Pad-stitched chest canvas · natural horn hardware",
+                    alterationCostMinor: nil,
+                    macroAssetHash: nil
+                ),
+                SpatialDetailPin(
+                    id: "pin-\(item.id)-cuff",
+                    u: 0.74,
+                    v: 0.66,
+                    z: 0.03,
+                    marginSide: .right,
+                    kind: .alteration,
+                    title: "Working Surgeon's Cuffs",
+                    note: "0.5 in linen cuff exposure at wrist bone",
+                    alterationCostMinor: nil,
+                    macroAssetHash: nil
+                )
+            ]
+        default:
+            defaultPins = [
+                SpatialDetailPin(
+                    id: "pin-\(item.id)-collar",
+                    u: 0.44,
+                    v: 0.22,
+                    z: 0.03,
+                    marginSide: .left,
+                    kind: .craft,
+                    title: "Unfused Collar Roll & Placket",
+                    note: "\(item.material.fabricType.displayLabel) · single-needle side seams",
+                    alterationCostMinor: nil,
+                    macroAssetHash: nil
+                ),
+                SpatialDetailPin(
+                    id: "pin-\(item.id)-buttons",
+                    u: 0.62,
+                    v: 0.56,
+                    z: 0.03,
+                    marginSide: .right,
+                    kind: .craft,
+                    title: "Mother-of-Pearl Shank Buttons",
+                    note: "Crow's-foot hand shanking · gusseted hem",
+                    alterationCostMinor: nil,
+                    macroAssetHash: nil
+                )
+            ]
+        }
+
+        return ItemSpatialDossier(
+            itemId: item.id,
+            makerId: maker(for: item)?.id,
+            millId: mill(for: item)?.id,
+            measurements: nil,
+            detailPins: defaultPins,
+            waypoints: [],
+            commissionStage: item.status == .commissioned ? "Benchroom pattern cutting & lasting" : nil,
+            targetDispatchLabel: item.status == .commissioned ? "SCHEDULED DISPATCH" : nil,
+            updatedAtMs: item.updatedAtMs
+        )
+    }
+
+    public func saveItemDossier(_ dossier: ItemSpatialDossier) {
+        guard let engine = engine else { return }
+        var stamped = dossier
+        stamped.updatedAtMs = Self.currentTimestampMs()
+        do {
+            let saved = try engine.upsertItemDossier(dossier: stamped)
+            itemDossiers[saved.itemId] = saved
+            AtelierHaptics.careTaskCompleted()
+        } catch {
+            presentToast("Could not save spatial dossier: \(error.localizedDescription)")
+        }
+    }
+
+    public func saveMaker(_ maker: MakerRecord) {
+        guard let engine = engine else { return }
+        var stamped = maker
+        stamped.updatedAtMs = Self.currentTimestampMs()
+        do {
+            _ = try engine.upsertMaker(maker: stamped)
+            reloadAllVaultState()
+            presentToast("Saved house \"\(stamped.name)\"")
+        } catch {
+            presentToast("Could not save house: \(error.localizedDescription)")
+        }
+    }
+
+    public func deleteMaker(id: String) {
+        guard let engine = engine else { return }
+        _ = try? engine.deleteMaker(makerId: id)
+        reloadAllVaultState()
+    }
+
+    public func saveMaterialMill(_ mill: MaterialMillRecord) {
+        guard let engine = engine else { return }
+        var stamped = mill
+        stamped.updatedAtMs = Self.currentTimestampMs()
+        do {
+            _ = try engine.upsertMaterialMill(mill: stamped)
+            reloadAllVaultState()
+            presentToast("Saved mill \"\(stamped.name)\"")
+        } catch {
+            presentToast("Could not save mill: \(error.localizedDescription)")
+        }
+    }
+
+    public func deleteMaterialMill(id: String) {
+        guard let engine = engine else { return }
+        _ = try? engine.deleteMaterialMill(millId: id)
+        reloadAllVaultState()
+    }
+
+    public func saveCustomHeritageLast(_ spec: LastGeometrySpec) {
+        guard let engine = engine else { return }
+        do {
+            let saved = try engine.upsertCustomHeritageLast(spec: spec)
+            self.heritageLasts = engine.listHeritageLasts()
+            presentToast("Added \(saved.maker) \(saved.lastName) last to sizing matrix")
+        } catch {
+            presentToast("Could not save custom last: \(error.localizedDescription)")
+        }
+    }
+
+    public func lookupGazetteer(query: String) -> [WorkshopGazetteerEntry] {
+        guard let engine = engine else { return [] }
+        return engine.lookupWorkshopGazetteer(query: query)
+    }
+
+    public func resolveRouteWaypoints(for itemId: String, supplyChainMode: Bool) -> [ShipmentWaypoint] {
+        guard let engine = engine else { return [] }
+        return (try? engine.resolveItemRoute(
+            itemId: itemId,
+            destinationCity: destinationCityLabel,
+            destinationLat: destinationCoord.lat,
+            destinationLon: destinationCoord.lon,
+            supplyChainMode: supplyChainMode
+        )) ?? []
+    }
+
+    public func exportTailorWorkOrderPDF(for item: ItemRecord) {
+        guard let engine = engine else { return }
+        // Persist current dossier first so any starter/edited pins are included in the PDF ticket
+        if itemDossiers[item.id] == nil {
+            let synth = dossier(for: item)
+            _ = try? engine.upsertItemDossier(dossier: synth)
+            itemDossiers[item.id] = synth
+        }
+
+        let savePanel = NSSavePanel()
+        savePanel.title = "Export Tailor & Cobbler Work-Order Ticket (PDF)"
+        let safeSlug = item.name
+            .replacingOccurrences(of: " ", with: "_")
+            .replacingOccurrences(of: "/", with: "-")
+        savePanel.nameFieldStringValue = "WorkOrder_\(safeSlug).pdf"
+        savePanel.allowedContentTypes = [.pdf]
+        savePanel.canCreateDirectories = true
+
+        guard savePanel.runModal() == .OK, let destinationURL = savePanel.url else {
+            return
+        }
+
+        let didScope = destinationURL.startAccessingSecurityScopedResource()
+        defer { if didScope { destinationURL.stopAccessingSecurityScopedResource() } }
+
+        let ownerName: String = {
+            let full = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
+            return full.isEmpty ? "Private Wardrobe Client" : full
+        }()
+
+        do {
+            let result = try engine.exportTailorWorkOrder(
+                itemId: item.id,
+                outputPdfPath: destinationURL.path,
+                ownerDisplayName: ownerName
+            )
+            AtelierHaptics.deliveryMarked()
+            presentToast("Exported work-order ticket (\(result.pinCount) specification\(result.pinCount == 1 ? "" : "s"))")
+            if FileManager.default.fileExists(atPath: destinationURL.path) {
+                NSWorkspace.shared.open(destinationURL)
+            }
+        } catch {
+            presentToast("Work-order export failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Blends exact lexical matches (maker, piece, fabric, city, mill, tracking) ahead of visual/semantic matches.
+    public func unifiedSearchMatches(query: String) -> [ItemRecord] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else {
+            return Array(displayedItemsSource.prefix(8))
+        }
+
+        var ordered: [ItemRecord] = []
+        var seen = Set<String>()
+
+        for item in displayedItemsSource {
+            let mk = maker(for: item)
+            let ml = mill(for: item)
+            let haystack = [
+                item.name,
+                item.brand,
+                item.category.displayLabel,
+                item.sizeLabel,
+                item.material.colorName,
+                item.material.fabricType.displayLabel,
+                item.shipment.orderRef,
+                item.shipment.tracking,
+                item.shipment.carrier,
+                item.notes,
+                mk?.workshopCity ?? "",
+                mk?.country ?? "",
+                ml?.name ?? "",
+                ml?.region ?? ""
+            ].joined(separator: " ").lowercased()
+
+            if haystack.contains(trimmed) {
+                ordered.append(item)
+                seen.insert(item.id)
+            }
+        }
+
+        for hit in semanticSearchResults where !seen.contains(hit.id) {
+            ordered.append(hit)
+            seen.insert(hit.id)
+        }
+
+        return Array(ordered.prefix(16))
     }
 
     // MARK: - Phase 4.2: Serverless P2P Sync (Iroh QUIC + Loro CRDT + XChaCha20-Poly1305 E2EE)
