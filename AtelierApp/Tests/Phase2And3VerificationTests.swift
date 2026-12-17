@@ -4,9 +4,6 @@ import XCTest
 #if canImport(AtelierCore)
 import AtelierCore
 #endif
-#if canImport(AtelierApp)
-@testable import AtelierApp
-#endif
 
 final class Phase2And3VerificationTests: XCTestCase {
     private var tempWorkspaceURL: URL!
